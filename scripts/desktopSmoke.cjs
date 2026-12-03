@@ -6,6 +6,9 @@ const os = require('node:os');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 
+// Intel 托管运行器可能没有可用 GPU；仅在 Mac CI 验收进程采用软件渲染，产品设置不变。
+const softwareRendering = process.platform === 'darwin' && process.env.CI === 'true';
+if (softwareRendering) app.disableHardwareAcceleration();
 const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'video-remix-smoke-'));
 app.setPath('userData', dataDirectory);
 const applicationPath = path.resolve(process.argv[2] || '.');
@@ -52,9 +55,12 @@ app.on('browser-window-created', (_event, window) => {
     window.setContentSize = (width, height, ...args) => {
       setNativeContentSize(width, height, ...args);
       window.webContents.enableDeviceEmulation({
-        screenPosition: 'desktop', viewSize: { width, height }, deviceScaleFactor: 1, scale: 1,
+        screenPosition: 'desktop', screenSize: { width, height }, viewPosition: { x: 0, y: 0 },
+        viewSize: { width, height }, deviceScaleFactor: 1, scale: 1,
       });
     };
+    // 同一回放中旧场景仍调用 setSize，统一为相同的 CSS 视口语义。
+    window.setSize = window.setContentSize;
   }
 
   const execute = window.webContents.executeJavaScript.bind(window.webContents);
@@ -63,6 +69,7 @@ app.on('browser-window-created', (_event, window) => {
   });
   window.webContents.once('did-finish-load', async () => {
     try {
+      if (process.platform === 'darwin') window.setContentSize(1440, 900);
       const call = (method, payload) => window.webContents.executeJavaScript(
         'window.electronAPI[' + JSON.stringify(method) + '](' + (payload === undefined ? '' : JSON.stringify(payload)) + ')');
       await waitFor(window, remotePackage ? "Boolean(document.querySelector('[name=username]'))" : "document.body.innerText.includes('初始化管理员')");
@@ -164,6 +171,7 @@ app.on('browser-window-created', (_event, window) => {
         '(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const rect=field.getBoundingClientRect(); const box=field.closest(".composer").getBoundingClientRect(); return { top:rect.top, height:box.height }; })()');
       // 基准测量前等待提取反馈入场动画完成，避免将独立动画误判为拖拽导致的布局变化。
       await waitFor(window, 'document.querySelector("header [role=status]")?.parentElement.style.height === "auto" && !document.querySelector("[data-testid=extract-video]").disabled');
+      await window.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
       const composerBefore = await composerBounds();
       await window.webContents.executeJavaScript('(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const transfer=new DataTransfer(); transfer.setData("text/plain","拖拽补充素材"); window.uiDropTransfer=transfer; field.dispatchEvent(new DragEvent("dragover",{bubbles:true,cancelable:true,dataTransfer:transfer})); })()');
       await waitFor(window, 'document.querySelector(".composer[data-dragging=true]") !== null');
@@ -283,7 +291,7 @@ app.on('browser-window-created', (_event, window) => {
       const layoutEval = (fn, ...args) => window.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')').catch(error => { throw new Error('布局脚本失败：' + fn.toString(), { cause: error }); });
       const layoutRecord = (id, details) => {
         layoutChecks.push({ id, status: 'PASS', details });
-        fs.writeFileSync(path.join(layoutDirectory, 'layout.json'), JSON.stringify({ date: new Date().toISOString().slice(0,10), version: require(path.join(applicationPath, 'package.json')).version, packaged: applicationPath.endsWith('.asar'), supplier: 'isolated fixtures', viewportMode: process.platform === 'darwin' ? 'chromium-device-emulation' : 'native-window', cases: layoutChecks }, null, 2), 'utf8');
+        fs.writeFileSync(path.join(layoutDirectory, 'layout.json'), JSON.stringify({ date: new Date().toISOString().slice(0,10), version: require(path.join(applicationPath, 'package.json')).version, packaged: applicationPath.endsWith('.asar'), supplier: 'isolated fixtures', viewportMode: process.platform === 'darwin' ? 'chromium-device-emulation' : 'native-window', renderingMode: softwareRendering ? 'software-ci' : 'default', cases: layoutChecks }, null, 2), 'utf8');
       };
       const captureLayout = async name => {
         await layoutEval(() => document.querySelectorAll("button[aria-label=关闭提示]").forEach(el => el.click()));
