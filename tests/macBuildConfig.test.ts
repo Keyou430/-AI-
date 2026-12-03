@@ -47,3 +47,18 @@ test('内部签名与两个架构的 DMG 文件名', () => {
     `video-remix-ai-assistant-${packageJson.version}-x64.dmg`,
   ]);
 });
+
+test('PR 构建仅允许无凭据 ad-hoc 签名，常规 CI 不持有发布权限', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const yaml = require('js-yaml');
+  const text = fs.readFileSync(path.resolve('.github/workflows/macos.yml'), 'utf8');
+  const workflow = yaml.load(text);
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  assert.ok(Object.hasOwn(workflow.on, 'pull_request'));
+  assert.equal(Object.hasOwn(workflow.on, 'pull_request_target'), false);
+  assert.equal(workflow.jobs.macos.env.CSC_IDENTITY_AUTO_DISCOVERY, 'false');
+  assert.equal(workflow.jobs.macos.env.CSC_FOR_PULL_REQUEST, 'true');
+  assert.equal(macConfig.mac.identity, '-');
+  assert.equal(text.includes('secrets.'), false);
+});

@@ -23,6 +23,8 @@ jobs:
     env:
       # 仅 ad-hoc 内部包；不读取生产证书、公证凭据或真实业务环境变量。
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # builder 默认跳过 PR 签名；这里只允许固定 identity='-' 的无证书 ad-hoc 签名。
+      CSC_FOR_PULL_REQUEST: 'true'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
