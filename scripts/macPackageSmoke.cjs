@@ -97,6 +97,12 @@ async function main() {
   if (result.error) throw result.error;
   assert.equal(result.status, 0, '正式 ASAR 业务回放失败');
   report.payloadSmoke = true;
+  const persistence = spawnSync(process.execPath, [path.join(root, 'scripts/macPersistenceSmoke.cjs'), archive], {
+    cwd: root, stdio: 'inherit', timeout: 480000, env: { ...process.env, REMIX_SMOKE_OUTPUT: output },
+  });
+  if (persistence.error) throw persistence.error;
+  assert.equal(persistence.status, 0, 'Mac 系统加密与跨进程持久化验收失败');
+  report.persistenceSmoke = true;
   await fs.writeFile(path.join(output, 'package-inspection.json'), JSON.stringify(report, null, 2) + '\n');
   console.log(JSON.stringify(report));
 }

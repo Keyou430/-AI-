@@ -19,7 +19,8 @@ async function logs(directory) {
 
 async function launch(binary, directory, readyEvent) {
   // 只使用 Electron 正常的 Chromium 参数；不修改 ASAR、不开放调试端口或授权绕过。
-  const child = spawn(binary, ['--user-data-dir=' + directory, '--disable-gpu'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const child = spawn(binary, ['--user-data-dir=' + directory, '--disable-gpu'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
+  const stop = signal => { try { process.kill(-child.pid, signal); } catch { child.kill(signal); } };
   let errorOutput = '';
   child.stderr.on('data', chunk => { errorOutput = (errorOutput + chunk.toString()).slice(-6000); });
   let exited = false;
@@ -39,9 +40,9 @@ async function launch(binary, directory, readyEvent) {
     }
     throw new Error('最终应用未在隔离目录记录就绪事件：' + readyEvent + '; ' + errorOutput);
   } finally {
-    // 只结束本脚本持有的子进程，不使用进程名批量杀进程。
-    if (!exited) child.kill('SIGTERM');
-    await Promise.race([closed, new Promise(resolve => { const timer = setTimeout(() => { if (!exited) child.kill('SIGKILL'); resolve(); }, 5000); timer.unref(); })]);
+    // 只结束本脚本新建的独立进程组（含渲染子进程），不按名称批量杀进程。
+    if (!exited) stop('SIGTERM');
+    await Promise.race([closed, new Promise(resolve => { const timer = setTimeout(() => { if (!exited) stop('SIGKILL'); resolve(); }, 5000); timer.unref(); })]);
     if (!exited) await closed;
   }
 }
@@ -68,14 +69,19 @@ async function main() {
     const database = readyEntries.find(entry => entry.event === 'database.ready');
     assert.ok(database, '最终应用数据库未完成初始化');
     assert.equal(await fs.readFile(path.join(ready, 'auth-server-binding.json'), 'utf8'), binding);
-    const report = { verifiedAt: new Date().toISOString(), executable: binary, platform: process.platform, arch: process.arch,
+    const report = { status: 'passed', verifiedAt: new Date().toISOString(), executable: binary, platform: process.platform, arch: process.arch,
       nativeExecutable: true, isolatedChromiumUserData: true, missingBindingSetupReady: true,
       existingBindingLoginLoaded: true, databaseEngine: database.engine, existingBindingUnchanged: true,
       renderingMode: 'disable-gpu-cli-ci-only', setupCancelledByUser: 'not-tested-here', successfulNativeBinding: 'pending-human-https-acceptance',
-      gatekeeper: 'not-tested', menuShortcuts: 'pending-human-acceptance', termination: 'owned-process-SIGTERM' };
+      gatekeeper: 'not-tested', menuShortcuts: 'pending-human-acceptance', termination: 'owned-process-group-SIGTERM' };
     await fs.mkdir(output, { recursive: true });
     await fs.writeFile(path.join(output, 'native-app-startup.json'), JSON.stringify(report, null, 2) + '\n');
     console.log(JSON.stringify(report));
+  } catch (error) {
+    await fs.mkdir(output, { recursive: true });
+    await fs.writeFile(path.join(output, 'native-app-startup.json'), JSON.stringify({ status: 'failed',
+      verifiedAt: new Date().toISOString(), platform: process.platform, arch: process.arch, reason: error.message }, null, 2) + '\n');
+    throw error;
   } finally {
     assert.equal(path.dirname(directory), path.resolve(os.tmpdir()));
     await fs.rm(directory, { recursive: true, force: true });

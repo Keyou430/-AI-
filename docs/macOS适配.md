@@ -66,3 +66,12 @@ Mac 托管运行器的显示器工作区可能小于 1366×768。布局回放在
 4. 再次核对路径后，仅移除该目录中的 auth-server-binding.json、providers.encrypted、providers.encrypted.tmp、provider-reset-versions.json、provider-reset-versions.json.tmp（存在才处理）。异常中断遗留的 .auth-server-binding.json.<UUID>.tmp 可按完整文件名逐项核对移除；不要通配删除其他临时文件。
 5. 严禁删除整个 userData、数据库、历史、素材、知识库、存储位置配置或其他业务文件。重开后应出现首次连接设置；用管理员提供的地址验证后重新登录。
 6. 删除权限或文件异常时停止操作，交由维护者查看脱敏日志，不用 sudo 批量清空目录。本流程尚需 Mac 人工验证；图形化重置入口按方案需另行确认，不在本阶段擅自增加。
+
+## Mac 持久化专项
+
+macPackageSmoke.cjs 通过实际 ASAR 业务回放后调用 macPersistenceSmoke.cjs。后者启动一次隔离授权服务，异步顺序运行 seed、edit、verify、linkdigest、review、fresh 六个真实 Electron 进程；前五个共用同一数据目录，共4次跨进程重启，fresh 单独验证新设备空状态。
+
+- 实际调用系统 safeStorage，不使用假加密器；记录每阶段真实数据库引擎。数据目录包含中文路径；知识库使用中文文件名和正文，覆盖 API 配置、关键词、侧栏与知识库持久化及明文泄露检查。
+- 每阶段最多60秒，失败输出独立日志；成功、失败或中断都只清理自己的隔离目录和进程组。Node 编排保持事件循环运行，避免本地授权服务在同步等待子进程时死锁。
+- 仅 Mac 专项 CI 测试进程关闭不可用硬件加速；产品设置不变，未使用视口模拟。报告 mac-persistence-smoke.json 按执行结果记录，不把预期写成实测。
+- 不覆盖真实钥匙串拒绝访问交互、原生文件选择器、真实供应商计费请求、跨设备密钥迁移或最终原生应用完整业务验收；这些仍按清单独立处理。
