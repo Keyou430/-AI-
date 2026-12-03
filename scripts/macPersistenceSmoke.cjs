@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '..');
 const output = process.env.REMIX_SMOKE_OUTPUT && path.resolve(process.env.REMIX_SMOKE_OUTPUT);
 const phases = ['seed', 'edit', 'verify', 'linkdigest', 'review', 'fresh'];
 const report = {
-  suite: 'mac-persistence', status: 'running', platform: process.platform, arch: process.arch,
+  suite: 'mac-persistence', runner: 'development-electron-loading-actual-asar', finalNativeAppKeychain: 'pending-human-acceptance', status: 'running', platform: process.platform, arch: process.arch,
   startedAt: new Date().toISOString(), phases: [], processRestarts: 0, systemEncryption: null,
   coverage: {
     knowledge: '通过知识库缓冲区解析中文文件名及正文，验证数据库正文和启用状态跨进程持久化',
@@ -103,7 +103,7 @@ async function main() {
     assert.ok(asar.endsWith('.asar') && (await fs.stat(asar)).isFile(), 'app.asar 不存在或不是文件');
     temporaryParent = await fs.realpath(os.tmpdir());
     temporaryRoot = await fs.mkdtemp(path.join(temporaryParent, 'remix-mac-persistence-'));
-    const directory = path.join(temporaryRoot, '中文路径');
+    const directory = path.join(temporaryRoot, '中文 路径');
     for (const name of ['original', 'fresh']) {
       const device = path.join(directory, name);
       await fs.mkdir(device, { recursive: true, mode: 0o700 });

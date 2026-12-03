@@ -45,7 +45,9 @@ if (!process.versions.electron) {
   const applicationPath = macSmoke ? path.resolve(process.env.REMIX_MAC_SMOKE_ASAR || '') : remote ? path.join(root, 'release/win-unpacked/resources/app.asar') : root;
   if (macSmoke) {
     assert.equal(process.platform, 'darwin');
-    assert.ok(remote && process.env.REMIX_MAC_SMOKE_ASAR && applicationPath.endsWith('.asar') && fs.statSync(applicationPath).isFile());
+    assert.ok(remote && process.env.REMIX_MAC_SMOKE_ASAR && applicationPath.endsWith('.asar'));
+    // Electron 的 fs 将 ASAR 映射为虚拟目录；实体归档必须用官方 original-fs 验证。
+    assert.ok(require('original-fs').statSync(applicationPath).isFile(), '指定的 ASAR 必须是实体归档文件');
     assert.ok(['seed', 'edit', 'verify', 'linkdigest', 'review', 'fresh'].includes(phase));
     assert.equal(process.env.REMIX_AUTH_URL, 'https://auth.smoke.test');
     assert.match(process.env.REMIX_MAC_SMOKE_FIXTURE || '', /^http:\/\/127\.0\.0\.1:[0-9]+$/);
