@@ -101,3 +101,7 @@ node scripts/authInstallerSmoke.cjs
 桌面回归使用隔离数据和模拟供应商，不读取实际员工数据库，也不自动安装正式包。安装回归只在临时目录执行测试安装器；实际设备上的首次安装、升级和卸载仍需按交付环境验证。CI 执行类型检查、源码测试、Windows 打包和打包桌面回归。
 
 更多资料：[产品需求](docs/PRD.md)、[技术栈](docs/技术栈.md)、[回归清单](REGRESSION.md)、[行业热点设计](docs/行业热点模块设计方案.md)。
+
+## macOS 适配状态
+
+Mac 版当前进入内部技术验证，尚不是公开支持的平台。构建入口、环境要求和未验证边界见 [macOS 适配说明](docs/macOS适配.md)。现有 Releases 的 Windows 安装和使用方式不变。
