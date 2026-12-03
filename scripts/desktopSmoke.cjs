@@ -167,8 +167,16 @@ app.on('browser-window-created', (_event, window) => {
       await window.webContents.executeJavaScript('document.querySelector("[data-testid=extract-video]").click()');
       await waitFor(window, 'document.querySelector("[data-testid=editable-transcript]")?.value === "接口验收原始口播"');
       assert.equal((await call('listHistoryFromDB')).records.length,beforeExtract);
-      const composerBounds = () => window.webContents.executeJavaScript(
-        '(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const rect=field.getBoundingClientRect(); const box=field.closest(".composer").getBoundingClientRect(); return { top:rect.top, height:box.height }; })()');
+      const composerMeasurements = [];
+      const composerBounds = async () => {
+        const measurement = await window.webContents.executeJavaScript(
+          '(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const composer=field.closest(".composer"); const parent=composer.parentElement; const scroll=parent.parentElement; const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}; const header=parent.firstElementChild; const button=header.querySelector("button"); return { bounds:{top:field.getBoundingClientRect().top,height:composer.getBoundingClientRect().height}, viewport:{width:innerWidth,height:innerHeight,visualHeight:visualViewport.height}, fonts:document.fonts.status, header:rect(header), headerStyle:{minHeight:getComputedStyle(header).minHeight,height:getComputedStyle(header).height}, button:button?{...rect(button),minHeight:getComputedStyle(button).minHeight}:null, scroll:{...rect(scroll),top:scroll.scrollTop,clientWidth:scroll.clientWidth,scrollWidth:scroll.scrollWidth}, siblings:Array.from(scroll.children).map(el=>({tag:el.tagName,className:el.className,...rect(el)})), workbenchHeader:rect(document.querySelector("[name=sourceVideoUrl]").closest("header")), activeElement:document.activeElement.tagName }; })()');
+        composerMeasurements.push(measurement);
+        const output = process.env.REMIX_SMOKE_OUTPUT || path.join(__dirname, '../release');
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(path.join(output, 'composer-geometry.json'), JSON.stringify(composerMeasurements, null, 2));
+        return measurement.bounds;
+      };
       // 基准测量前等待提取反馈入场动画完成，避免将独立动画误判为拖拽导致的布局变化。
       await waitFor(window, 'document.querySelector("header [role=status]")?.parentElement.style.height === "auto" && !document.querySelector("[data-testid=extract-video]").disabled');
       await window.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
