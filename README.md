@@ -105,3 +105,5 @@ node scripts/authInstallerSmoke.cjs
 ## macOS 适配状态
 
 Mac 版当前进入内部技术验证，尚不是公开支持的平台。构建入口、环境要求和未验证边界见 [macOS 适配说明](docs/macOS适配.md)。现有 Releases 的 Windows 安装和使用方式不变。
+
+后续准备：[Mac 签名公证配置](docs/macOS签名公证配置.md)、[Mac 人工验收模板](docs/macOS人工验收模板.md)。流程模板已具备不代表已签名公证；缺少凭据和目标设备时不得宣称正式兼容或更新稳定 Release。

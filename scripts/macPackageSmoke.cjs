@@ -32,7 +32,20 @@ async function main() {
   const arch = process.argv[2] || process.arch;
   assert.ok(['arm64', 'x64'].includes(arch), '不支持的目标架构');
   assert.equal(process.arch, arch, '必须在对应架构的原生运行器验证，不接受模拟运行');
-  const app = await findMacApp(path.join(root, 'release/mac'));
+  const signed = process.argv.includes('--signed');
+  const directory = signed ? 'release/mac-signed' : 'release/mac';
+  const app = await findMacApp(path.join(root, directory));
+  if (signed) {
+    // 不凭命令行标志宣称公证成功：必须有本轮签名证据并再次核对系统装订票据。
+    const evidence = JSON.parse(await fs.readFile(path.join(root, 'release/mac-signed-validation/signing.json'), 'utf8'));
+    assert.equal(evidence.commit, process.env.CANDIDATE_SHA);
+    assert.equal(evidence.version, version);
+    assert.equal(evidence.arch, arch);
+    assert.equal(evidence.developerId, true);
+    assert.equal(evidence.dmgNotarization.status, 'Accepted');
+    execFileSync('xcrun', ['stapler', 'validate', app], { stdio: 'pipe' });
+    execFileSync('spctl', ['--assess', '--type', 'execute', app], { stdio: 'pipe' });
+  }
   const plist = path.join(app, 'Contents/Info.plist');
   const executable = execFileSync('plutil', ['-extract', 'CFBundleExecutable', 'raw', '-o', '-', plist], { encoding: 'utf8' }).trim();
   assert.equal(path.basename(executable), executable, '应用可执行文件名无效');
@@ -66,11 +79,11 @@ async function main() {
   }
   await compare(path.join(root, 'dist'), 'dist');
   await compare(path.join(root, 'dist-electron'), 'dist-electron');
-  const output = path.join(root, 'release/mac-validation');
+  const output = path.join(root, signed ? 'release/mac-signed-validation' : 'release/mac-validation');
   await fs.mkdir(output, { recursive: true });
   const report = { version, arch, platform: process.platform, app, archive, binaryArchitectures,
     compiledFilesMatched: matched.length, asarSha256: createHash('sha256').update(await fs.readFile(archive)).digest('hex'),
-    fusesVerified: true, signature: 'ad-hoc-internal-only', developerId: false, notarized: false,
+    fusesVerified: true, signature: signed ? 'developer-id-candidate' : 'ad-hoc-internal-only', developerId: signed, notarized: signed,
     finalAppFirstBinding: 'pending-stage-2', minimumClientOS: 'not-established' };
   await fs.writeFile(path.join(output, 'package-inspection.json'), JSON.stringify(report, null, 2) + '\n');
   const setup = spawnSync(require('electron'), [path.join(root, 'scripts/macAuthSetupSmoke.cjs'), archive], {
