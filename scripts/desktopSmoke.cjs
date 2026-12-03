@@ -151,6 +151,8 @@ app.on('browser-window-created', (_event, window) => {
       assert.equal((await call('listHistoryFromDB')).records.length,beforeExtract);
       const composerBounds = () => window.webContents.executeJavaScript(
         '(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const rect=field.getBoundingClientRect(); const box=field.closest(".composer").getBoundingClientRect(); return { top:rect.top, height:box.height }; })()');
+      // 基准测量前等待提取反馈入场动画完成，避免将独立动画误判为拖拽导致的布局变化。
+      await waitFor(window, 'document.querySelector("header [role=status]")?.parentElement.style.height === "auto" && !document.querySelector("[data-testid=extract-video]").disabled');
       const composerBefore = await composerBounds();
       await window.webContents.executeJavaScript('(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const transfer=new DataTransfer(); transfer.setData("text/plain","拖拽补充素材"); window.uiDropTransfer=transfer; field.dispatchEvent(new DragEvent("dragover",{bubbles:true,cancelable:true,dataTransfer:transfer})); })()');
       await waitFor(window, 'document.querySelector(".composer[data-dragging=true]") !== null');
