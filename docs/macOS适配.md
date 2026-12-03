@@ -42,3 +42,5 @@ CI 附件保留 7 天；下载前先看运行是否成功和报告中的未验�
 desktopSmoke.cjs 由开发版 Electron 加载本次正式 ASAR，验证业务载荷；它不等同于启动最终 .app，也不证明 Gatekeeper、首次设置和系统钥匙串交互已通过。最终应用启动和签名公证必须在后续阶段补齐，禁止为测试改动已签名包、关闭 fuses 或绕过授权。
 
 详细方案及执行状态保存在本地 D:\骏冠\mac；源码内此文随相关提交记录，不复制整个开发目录。
+
+Mac 托管运行器的显示器工作区可能小于 1366×768。布局回放在测试进程中使用 Electron 官方 Chromium 视口模拟，仍精确校验 innerWidth/innerHeight 和真实组件几何值，并在 layout.json 标注 viewportMode；不代表目标 Mac 原生窗口及系统对话框已验证。

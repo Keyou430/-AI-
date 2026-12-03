@@ -46,6 +46,17 @@ const waitFor = async (window, expression) => {
 
 app.on('browser-window-created', (_event, window) => {
   window.show = () => {};
+  if (process.platform === 'darwin') {
+    const setNativeContentSize = window.setContentSize.bind(window);
+    // 云端 Mac 的原生窗口受显示器工作区限制；用真实 Chromium 视口模拟验证响应式布局，不伪造 innerWidth。
+    window.setContentSize = (width, height, ...args) => {
+      setNativeContentSize(width, height, ...args);
+      window.webContents.enableDeviceEmulation({
+        screenPosition: 'desktop', viewSize: { width, height }, deviceScaleFactor: 1, scale: 1,
+      });
+    };
+  }
+
   const execute = window.webContents.executeJavaScript.bind(window.webContents);
   window.webContents.executeJavaScript = (expression, ...args) => execute(expression, ...args).catch(error => {
     throw new Error('桌面验收脚本失败：' + expression.slice(0, 240), { cause: error });
@@ -272,7 +283,7 @@ app.on('browser-window-created', (_event, window) => {
       const layoutEval = (fn, ...args) => window.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')').catch(error => { throw new Error('布局脚本失败：' + fn.toString(), { cause: error }); });
       const layoutRecord = (id, details) => {
         layoutChecks.push({ id, status: 'PASS', details });
-        fs.writeFileSync(path.join(layoutDirectory, 'layout.json'), JSON.stringify({ date: new Date().toISOString().slice(0,10), version: require(path.join(applicationPath, 'package.json')).version, packaged: applicationPath.endsWith('.asar'), supplier: 'isolated fixtures', cases: layoutChecks }, null, 2), 'utf8');
+        fs.writeFileSync(path.join(layoutDirectory, 'layout.json'), JSON.stringify({ date: new Date().toISOString().slice(0,10), version: require(path.join(applicationPath, 'package.json')).version, packaged: applicationPath.endsWith('.asar'), supplier: 'isolated fixtures', viewportMode: process.platform === 'darwin' ? 'chromium-device-emulation' : 'native-window', cases: layoutChecks }, null, 2), 'utf8');
       };
       const captureLayout = async name => {
         await layoutEval(() => document.querySelectorAll("button[aria-label=关闭提示]").forEach(el => el.click()));
