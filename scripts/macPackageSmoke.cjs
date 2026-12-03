@@ -73,6 +73,22 @@ async function main() {
     fusesVerified: true, signature: 'ad-hoc-internal-only', developerId: false, notarized: false,
     finalAppFirstBinding: 'pending-stage-2', minimumClientOS: 'not-established' };
   await fs.writeFile(path.join(output, 'package-inspection.json'), JSON.stringify(report, null, 2) + '\n');
+  const setup = spawnSync(require('electron'), [path.join(root, 'scripts/macAuthSetupSmoke.cjs'), archive], {
+    cwd: root, stdio: 'inherit', timeout: 120000, env: { ...process.env, REMIX_SMOKE_OUTPUT: output },
+  });
+  if (setup.error) throw setup.error;
+  assert.equal(setup.status, 0, 'Mac 首次连接设置专项验收失败');
+  report.bindingSetupSmoke = true;
+  const native = spawnSync(process.execPath, [path.join(root, 'scripts/macNativeStartupSmoke.cjs'), binary, output], {
+    cwd: root, stdio: 'inherit', timeout: 120000, env: process.env,
+  });
+  if (native.error) throw native.error;
+  assert.equal(native.status, 0, '最终 .app 原生启动验收失败');
+  report.finalAppFirstBinding = 'native-setup-screen-and-existing-binding-login-verified';
+  report.successfulNativeHttpsBinding = 'pending-human-acceptance';
+  // 测试后重新核对签名，证明未为测试改动正式资源。
+  execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app], { stdio: 'inherit' });
+  await fs.writeFile(path.join(output, 'package-inspection.json'), JSON.stringify(report, null, 2) + '\n');
   // 现有回放由开发版 Electron 执行正式载荷；不把它冒充签名 .app 的首次启动验收。
   const result = spawnSync(require('electron'), [path.join(root, 'scripts/desktopSmoke.cjs'), archive], {
     cwd: root, stdio: 'inherit', timeout: 180000,
