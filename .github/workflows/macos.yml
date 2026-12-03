@@ -31,7 +31,8 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 24
+          # 固定已包含原生扩展 cleanup-hook 修复的 Node 24，避免运行器缓存回退到 24.19.0。
+          node-version: '24.23.0'
           cache: npm
       - name: 记录原生环境与提交
         shell: bash

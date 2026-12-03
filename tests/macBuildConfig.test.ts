@@ -62,3 +62,14 @@ test('PR 构建仅允许无凭据 ad-hoc 签名，常规 CI 不持有发布权�
   assert.equal(macConfig.mac.identity, '-');
   assert.equal(text.includes('secrets.'), false);
 });
+
+test('Windows 与 Mac CI 使用一致的固定 Node 修复版本，禁止浮动缓存命中24.19', () => {
+  const fs = require('node:fs');
+  const yaml = require('js-yaml');
+  const versions = ['.github/workflows/macos.yml', '.github/workflows/ci.yml'].map(file => {
+    const workflow = yaml.load(fs.readFileSync(file, 'utf8'));
+    return Object.values(workflow.jobs).flatMap((job: any) => job.steps)
+      .find((step: any) => step.uses?.startsWith('actions/setup-node@')).with['node-version'];
+  });
+  assert.deepEqual(versions, ['24.23.0', '24.23.0']);
+});

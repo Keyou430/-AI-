@@ -12,6 +12,8 @@
 
 ## 环境与运行
 
+CI 固定 Node 24.23.0：24.19.0 的原生 ObjectWrap 清理钩子回归可能在 better-sqlite3 回收时触发 Node 断言；已对照 Node 官方问题65446及24.23.0源码中的 cleanup-hook registry 修复。两套 CI 保持同版本，不通过跳过测试或删除原生模块规避。
+
 仅在对应架构的 Mac 或 macOS CI 中运行：
 
 ~~~sh
