@@ -18,7 +18,8 @@ test('素材独立目录下次启动迁移，保留原图，可返回跟随数�
     let service=new ImageAssetLocationService(root);const id=await new ImageTextAssets(data).save(pngBytes);
     assert.equal(service.get(data).followsData,true);service.schedule(independent,data);
     assert.equal(service.root(data),data);service=new ImageAssetLocationService(root);service.activatePending(data);
-    assert.equal(service.root(data),independent);assert.deepEqual(await new ImageTextAssets(independent).read(id),pngBytes);
+    // macOS 的临时目录可能经 /var 符号链接访问，服务保存的是实际路径。
+    assert.equal(service.root(data),realpathSync(independent));assert.deepEqual(await new ImageTextAssets(independent).read(id),pngBytes);
     assert.deepEqual(await new ImageTextAssets(data).read(id),pngBytes);assert.equal(service.get(data).bytes,pngBytes.length);
     const second=await new ImageTextAssets(independent).save(pngBytes);service.schedule(undefined,data);service.activatePending(data);
     assert.equal(service.root(data),data);assert.deepEqual(await new ImageTextAssets(data).read(second),pngBytes);

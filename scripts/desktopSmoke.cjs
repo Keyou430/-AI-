@@ -6,6 +6,9 @@ const os = require('node:os');
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 
+// Intel 托管运行器可能没有可用 GPU；仅在 Mac CI 验收进程采用软件渲染，产品设置不变。
+const softwareRendering = process.platform === 'darwin' && process.env.CI === 'true';
+if (softwareRendering) app.disableHardwareAcceleration();
 const dataDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'video-remix-smoke-'));
 app.setPath('userData', dataDirectory);
 const applicationPath = path.resolve(process.argv[2] || '.');
@@ -46,12 +49,27 @@ const waitFor = async (window, expression) => {
 
 app.on('browser-window-created', (_event, window) => {
   window.show = () => {};
+  if (process.platform === 'darwin') {
+    const setNativeContentSize = window.setContentSize.bind(window);
+    // 云端 Mac 的原生窗口受显示器工作区限制；用真实 Chromium 视口模拟验证响应式布局，不伪造 innerWidth。
+    window.setContentSize = (width, height, ...args) => {
+      setNativeContentSize(width, height, ...args);
+      window.webContents.enableDeviceEmulation({
+        screenPosition: 'desktop', screenSize: { width, height }, viewPosition: { x: 0, y: 0 },
+        viewSize: { width, height }, deviceScaleFactor: 1, scale: 1,
+      });
+    };
+    // 同一回放中旧场景仍调用 setSize，统一为相同的 CSS 视口语义。
+    window.setSize = window.setContentSize;
+  }
+
   const execute = window.webContents.executeJavaScript.bind(window.webContents);
   window.webContents.executeJavaScript = (expression, ...args) => execute(expression, ...args).catch(error => {
     throw new Error('桌面验收脚本失败：' + expression.slice(0, 240), { cause: error });
   });
   window.webContents.once('did-finish-load', async () => {
     try {
+      if (process.platform === 'darwin') window.setContentSize(1440, 900);
       const call = (method, payload) => window.webContents.executeJavaScript(
         'window.electronAPI[' + JSON.stringify(method) + '](' + (payload === undefined ? '' : JSON.stringify(payload)) + ')');
       await waitFor(window, remotePackage ? "Boolean(document.querySelector('[name=username]'))" : "document.body.innerText.includes('初始化管理员')");
@@ -149,8 +167,21 @@ app.on('browser-window-created', (_event, window) => {
       await window.webContents.executeJavaScript('document.querySelector("[data-testid=extract-video]").click()');
       await waitFor(window, 'document.querySelector("[data-testid=editable-transcript]")?.value === "接口验收原始口播"');
       assert.equal((await call('listHistoryFromDB')).records.length,beforeExtract);
-      const composerBounds = () => window.webContents.executeJavaScript(
-        '(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const rect=field.getBoundingClientRect(); const box=field.closest(".composer").getBoundingClientRect(); return { top:rect.top, height:box.height }; })()');
+      const composerMeasurements = [];
+      const composerBounds = async () => {
+        const measurement = await window.webContents.executeJavaScript(
+          '(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const composer=field.closest(".composer"); const parent=composer.parentElement; const scroll=parent.parentElement; const rect=el=>{const r=el.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height};}; const header=parent.firstElementChild; const button=header.querySelector("button"); return { bounds:{top:field.getBoundingClientRect().top,height:composer.getBoundingClientRect().height}, viewport:{width:innerWidth,height:innerHeight,visualHeight:visualViewport.height}, fonts:document.fonts.status, itemGap:parent.previousElementSibling?parent.getBoundingClientRect().top-parent.previousElementSibling.getBoundingClientRect().bottom:null, scrollStyle:{display:getComputedStyle(scroll).display,rowGap:getComputedStyle(scroll).rowGap}, header:rect(header), headerStyle:{minHeight:getComputedStyle(header).minHeight,height:getComputedStyle(header).height}, button:button?{...rect(button),minHeight:getComputedStyle(button).minHeight}:null, scroll:{...rect(scroll),top:scroll.scrollTop,clientWidth:scroll.clientWidth,scrollWidth:scroll.scrollWidth}, siblings:Array.from(scroll.children).map(el=>({tag:el.tagName,className:el.className,...rect(el)})), workbenchHeader:rect(document.querySelector("[name=sourceVideoUrl]").closest("header")), activeElement:document.activeElement.tagName }; })()');
+        composerMeasurements.push(measurement);
+        const output = process.env.REMIX_SMOKE_OUTPUT || path.join(__dirname, '../release');
+        fs.mkdirSync(output, { recursive: true });
+        fs.writeFileSync(path.join(output, 'composer-geometry.json'), JSON.stringify(composerMeasurements, null, 2));
+        // 显式 gap 固定动态子项间距；先保存几何证据，再校验，失败时也能定位。
+        assert.equal(measurement.itemGap, 16, '素材标题与输入区间距必须始终保持16px');
+        return measurement.bounds;
+      };
+      // 基准测量前等待提取反馈入场动画完成，避免将独立动画误判为拖拽导致的布局变化。
+      await waitFor(window, 'document.querySelector("header [role=status]")?.parentElement.style.height === "auto" && !document.querySelector("[data-testid=extract-video]").disabled');
+      await window.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
       const composerBefore = await composerBounds();
       await window.webContents.executeJavaScript('(() => { const field=document.querySelector("[data-testid=editable-transcript]"); const transfer=new DataTransfer(); transfer.setData("text/plain","拖拽补充素材"); window.uiDropTransfer=transfer; field.dispatchEvent(new DragEvent("dragover",{bubbles:true,cancelable:true,dataTransfer:transfer})); })()');
       await waitFor(window, 'document.querySelector(".composer[data-dragging=true]") !== null');
@@ -270,7 +301,7 @@ app.on('browser-window-created', (_event, window) => {
       const layoutEval = (fn, ...args) => window.webContents.executeJavaScript('(' + fn.toString() + ')(' + args.map(value => JSON.stringify(value)).join(',') + ')').catch(error => { throw new Error('布局脚本失败：' + fn.toString(), { cause: error }); });
       const layoutRecord = (id, details) => {
         layoutChecks.push({ id, status: 'PASS', details });
-        fs.writeFileSync(path.join(layoutDirectory, 'layout.json'), JSON.stringify({ date: new Date().toISOString().slice(0,10), version: require(path.join(applicationPath, 'package.json')).version, packaged: applicationPath.endsWith('.asar'), supplier: 'isolated fixtures', cases: layoutChecks }, null, 2), 'utf8');
+        fs.writeFileSync(path.join(layoutDirectory, 'layout.json'), JSON.stringify({ date: new Date().toISOString().slice(0,10), version: require(path.join(applicationPath, 'package.json')).version, packaged: applicationPath.endsWith('.asar'), supplier: 'isolated fixtures', viewportMode: process.platform === 'darwin' ? 'chromium-device-emulation' : 'native-window', renderingMode: softwareRendering ? 'software-ci' : 'default', cases: layoutChecks }, null, 2), 'utf8');
       };
       const captureLayout = async name => {
         await layoutEval(() => document.querySelectorAll("button[aria-label=关闭提示]").forEach(el => el.click()));

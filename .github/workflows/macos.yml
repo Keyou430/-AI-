@@ -1,0 +1,73 @@
+name: macOS 内部构建与验证
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  macos:
+    name: macOS ${{ matrix.arch }}（内部验证）
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    env:
+      # 仅 ad-hoc 内部包；不读取生产证书、公证凭据或真实业务环境变量。
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      # builder 默认跳过 PR 签名；这里只允许固定 identity='-' 的无证书 ad-hoc 签名。
+      CSC_FOR_PULL_REQUEST: 'true'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          # 固定已包含原生扩展 cleanup-hook 修复的 Node 24，避免运行器缓存回退到 24.19.0。
+          node-version: '24.23.0'
+          cache: npm
+      - name: 记录原生环境与提交
+        shell: bash
+        run: |
+          mkdir -p release/mac-validation
+          {
+            git rev-parse HEAD
+            sw_vers
+            uname -m
+            node --version
+            npm --version
+            echo "Runner image: $ImageOS $ImageVersion"
+          } | tee release/mac-validation/environment.txt
+          test "$(node -p process.arch)" = '${{ matrix.arch }}'
+      - run: npm ci
+      - run: npm run typecheck
+      - name: 源码测试（原生依赖重建前）
+        run: node --import tsx --test --test-concurrency=1 --test-timeout=60000 'tests/*.test.ts'
+      - name: 构建内部 DMG
+        run: npm run dist:mac -- --${{ matrix.arch }}
+      - run: npm run build:auth
+      - name: 核对最终包与业务载荷
+        run: npm run smoke:mac -- ${{ matrix.arch }}
+      - name: 生成内部产物校验值
+        shell: bash
+        run: |
+          shasum -a 256 release/mac/*.dmg > release/mac-validation/SHA256SUMS.txt
+          printf '%s\n' '仅供内部验证；未完成 Developer ID 签名、公证和目标设备验收；不得作为正式发行。' > release/mac-validation/INTERNAL-ONLY.txt
+      - name: 保存内部候选包及脱敏验证记录
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-internal-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            release/mac/*.dmg
+            release/mac-validation/
+          if-no-files-found: error
+          retention-days: 7

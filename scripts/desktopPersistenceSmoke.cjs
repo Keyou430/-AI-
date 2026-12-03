@@ -41,6 +41,20 @@ if (!process.versions.electron) {
   const root = path.resolve(process.argv[2]);
   const phase = process.argv[4];
   const remote = process.argv.includes('--remote');
+  const macSmoke = process.argv.includes('--mac-persistence-internal');
+  const applicationPath = macSmoke ? path.resolve(process.env.REMIX_MAC_SMOKE_ASAR || '') : remote ? path.join(root, 'release/win-unpacked/resources/app.asar') : root;
+  if (macSmoke) {
+    assert.equal(process.platform, 'darwin');
+    assert.ok(remote && process.env.REMIX_MAC_SMOKE_ASAR && applicationPath.endsWith('.asar'));
+    // Electron 的 fs 将 ASAR 映射为虚拟目录；实体归档必须用官方 original-fs 验证。
+    assert.ok(require('original-fs').statSync(applicationPath).isFile(), '指定的 ASAR 必须是实体归档文件');
+    assert.ok(['seed', 'edit', 'verify', 'linkdigest', 'review', 'fresh'].includes(phase));
+    assert.equal(process.env.REMIX_AUTH_URL, 'https://auth.smoke.test');
+    assert.match(process.env.REMIX_MAC_SMOKE_FIXTURE || '', /^http:\/\/127\.0\.0\.1:[0-9]+$/);
+    assert.equal(require(path.join(applicationPath, 'package.json')).authMode, 'remote');
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(applicationPath, 'dist-electron/auth-config.json'), 'utf8')), { binding: 'installation' });
+    if (process.env.CI === 'true') app.disableHardwareAcceleration();
+  }
   const directory = path.join(path.resolve(process.argv[3]), phase === 'fresh' ? 'fresh' : 'original');
   app.setPath('userData', directory);
   const password = process.env.REMIX_TEST_PASSWORD;
@@ -65,6 +79,7 @@ if (!process.versions.electron) {
     if (remote && address.origin === new URL(process.env.REMIX_AUTH_URL).origin) {
       assert.ok(['/v1/login', '/v1/me', '/v1/logout', '/v1/users', '/v1/users/create', '/v1/users/status', '/v1/users/password'].includes(address.pathname));
       for (const secret of [key, updatedKey, videoKey]) assert.equal(String(init?.body || '').includes(secret), false);
+      if (macSmoke) return originalFetch(process.env.REMIX_MAC_SMOKE_FIXTURE + address.pathname + address.search, init);
     }
     if (address.hostname === 'parser.example.com') {
       assert.equal(init?.method, 'GET');
@@ -121,6 +136,7 @@ if (!process.versions.electron) {
       if (payload.stream) return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: '本机生成验收' } }] }) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
       return new Response(JSON.stringify({ choices: [{ message: { content: '连接成功' } }] }), { headers: { 'Content-Type': 'application/json' } });
     }
+    if (macSmoke) throw new Error('Mac 持久化验收拒绝未配置的外部网络请求');
     return originalFetch(input, init);
   };
   const timer = setTimeout(() => { console.error('持久化桌面验收超时：' + phase); app.exit(1); }, 45000);
@@ -165,7 +181,7 @@ if (!process.versions.electron) {
         await waitFor(window, 'Array.from(document.querySelectorAll("button")).some(el => el.textContent.includes("保存本设备接口配置") && !el.disabled)');
         const storage = () => js('JSON.parse(localStorage.getItem("video-remix-ai-full-v3-storage")).state');
         const docs = async () => (await call('listKnowledgeDocsFromDB')).docs;
-        const { LocalProviderService } = require(path.join(root, 'dist-electron/services/localProviderService.js'));
+        const { LocalProviderService } = require(path.join(macSmoke ? applicationPath : root, 'dist-electron/services/localProviderService.js'));
         const provider = new LocalProviderService(directory, safeStorage);
         assert.ok(safeStorage.isEncryptionAvailable());
         if (phase === 'seed' || phase === 'fresh') {
@@ -332,6 +348,12 @@ if (!process.versions.electron) {
           await waitFor(window,'document.body.innerText.includes("平台暂时拒绝 LinkDigest")');
           assert.equal(linkDigestPosts,3);assert.equal(linkDigestPolls,2);assert.equal(directModelCalls,2);
         }
+        if (macSmoke) {
+          const database = await call('getDatabaseInfo');
+          assert.equal(database.success, true);
+          assert.ok(['better-sqlite3', 'sqlite3-wasm'].includes(database.info.engine));
+          console.log('MAC_PERSISTENCE_RESULT ' + JSON.stringify({ phase, databaseEngine: database.info.engine, systemEncryption: safeStorage.isEncryptionAvailable(), hardwareAccelerationDisabled: process.env.CI === 'true', viewportEmulation: false }));
+        }
         if (phase !== 'fresh') {
           const encrypted = fs.readFileSync(path.join(directory, 'providers.encrypted'));
           const browserStorage = JSON.stringify(await storage());
@@ -350,7 +372,6 @@ if (!process.versions.electron) {
       } catch (error) { console.error(error); clearTimeout(timer); app.exit(1); }
     });
   });
-  const applicationPath = remote ? path.join(root, 'release/win-unpacked/resources/app.asar') : root;
   if (remote) assert.equal(require(path.join(applicationPath, 'package.json')).authMode, 'remote');
   require(path.join(applicationPath, 'dist-electron/main.js'));
 }

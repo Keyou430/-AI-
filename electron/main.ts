@@ -12,6 +12,7 @@ import { testProviderConnection } from './services/providerConnectionTest';
 import { app, BrowserWindow, ipcMain, dialog, shell, safeStorage, Menu } from 'electron';
 import { AuthError } from './services/authError';
 import { createDesktopAuth } from './services/desktopAuth';
+import { ensureMacAuthBinding } from './services/macAuthSetup';
 import { RemoteAuthService } from './services/remoteAuthService';
 import type { IpcMainInvokeEvent } from 'electron';
 import path from 'path';
@@ -185,13 +186,22 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
-  if (app.isPackaged || process.env.NODE_ENV !== 'development') Menu.setApplicationMenu(null);
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }]));
+  } else if (app.isPackaged || process.env.NODE_ENV !== 'development') Menu.setApplicationMenu(null);
   if (!app.requestSingleInstanceLock()) { app.quit(); return; }
   app.on('second-instance', () => {
-    if (mainWindow?.isMinimized()) mainWindow.restore();
-    mainWindow?.show();
-    mainWindow?.focus();
+    const window = mainWindow || BrowserWindow.getAllWindows()[0];
+    if (window?.isMinimized()) window.restore();
+    window?.show();
+    window?.focus();
   });
+  // Mac 没有 NSIS 安装绑定步骤：完成专用设置后才初始化数据库、会话与业务窗口。
+  if (process.platform === 'darwin' && app.isPackaged &&
+      !await ensureMacAuthBinding(__dirname, app.getPath('userData'), runtimeLogger)) {
+    app.quit();
+    return;
+  }
   imageAssetLocation = new ImageAssetLocationService(app.getPath('userData'));
   storageLocation = new StorageLocationService(app.getPath('userData'), imageAssetLocation.followsData());
   sqliteService = new LocalSQLiteManager(storageLocation.activatePending(), (error) => {
@@ -213,7 +223,8 @@ app.whenReady().then(async () => {
   });
 }).catch((error) => {
   runtimeLogger.write('error', 'app.startup-failed', { error });
-  dialog.showErrorBox('启动失败', error instanceof AuthError && error.code === 'AUTH_CONFIG_INVALID' ? error.message : '应用初始化失败，请查看运行日志：' + runtimeLogger.directory);
+  dialog.showErrorBox('启动失败', error instanceof AuthError && error.code === 'AUTH_CONFIG_INVALID' ?
+    (process.platform === 'darwin' ? '本机连接配置损坏或无法读取，请退出应用并按 macOS 适配文档执行本机连接重置；不要删除历史、素材或知识库。\n运行日志：' + runtimeLogger.directory : error.message) : '应用初始化失败，请查看运行日志：' + runtimeLogger.directory);
   app.exit(1);
 });
 

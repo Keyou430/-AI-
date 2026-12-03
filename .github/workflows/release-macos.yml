@@ -1,0 +1,108 @@
+name: macOS 受保护签名候选（不发布）
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: '已审查的 compat/macos 完整 40 位提交 SHA'
+        required: true
+        type: string
+      candidate_version:
+        description: '已批准并提交的新稳定版本号（禁止复用 2.1.2）'
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: macos-signing-candidate
+  cancel-in-progress: false
+# 不接收 PR/push/tag；默认开关关闭。Environment 必须由管理员预先配置，代码不会自动创建。
+env:
+  CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+  CANDIDATE_VERSION: ${{ inputs.candidate_version }}
+  MAC_SIGNING_ENABLED: ${{ vars.MAC_SIGNING_ENABLED }}
+jobs:
+  preflight:
+    name: 无凭据核验提交与人工门禁
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.23.0'
+      - run: node scripts/macSigningGate.cjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+  signed-candidate:
+    name: Developer ID 候选 ${{ matrix.arch }}
+    needs: preflight
+    environment: macos-signing
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    env:
+      CANDIDATE_ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.23.0'
+          cache: npm
+      - name: 审批后重新核验分支与规则
+        run: node scripts/macSigningGate.cjs
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: npm ci
+      - run: npm run typecheck
+      - name: 无凭据源码测试
+        run: node --import tsx --test --test-concurrency=1 --test-timeout=60000 'tests/*.test.ts'
+      - run: npm run build
+      - run: node scripts/prepareUniversalConfig.cjs
+      - name: 记录原生环境
+        shell: bash
+        run: |
+          mkdir -p release/mac-signed-validation
+          {
+            git rev-parse HEAD
+            sw_vers
+            uname -m
+            node --version
+            npm --version
+            echo "Runner image: $ImageOS $ImageVersion"
+          } > release/mac-signed-validation/environment.txt
+      - name: 临时导入、签名、公证并装订（无发布权限）
+        run: node scripts/macSigning.cjs
+        env:
+          MAC_CERT_P12_BASE64: ${{ secrets.MAC_CERT_P12_BASE64 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: 始终清理本次临时钥匙串
+        if: always()
+        run: node scripts/macSigning.cjs --cleanup
+      - run: npm run build:auth
+      - name: 最终签名应用及业务载荷验证
+        run: node scripts/macPackageSmoke.cjs ${{ matrix.arch }} --signed
+      - name: 保存已通过自动校验的候选（不等于人工验收）
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-signed-candidate-${{ matrix.arch }}-${{ github.sha }}
+          path: |
+            release/mac-signed/*.dmg
+            release/mac-signed-validation/
+          if-no-files-found: error
+          retention-days: 7

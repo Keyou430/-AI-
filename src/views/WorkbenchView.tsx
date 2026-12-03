@@ -520,7 +520,7 @@ export const WorkbenchView: React.FC = () => {
                   : '粘贴链接或直接输入'}
             </span>
           </div>
-          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          <div className="min-h-0 flex flex-1 flex-col gap-4 overflow-y-auto p-4 [&>*]:shrink-0">
             {isParsingVideo && (
               <div role="status" className="status-note">
                 <LoaderCircle className="h-4 w-4 shrink-0 animate-spin" />
