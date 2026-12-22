@@ -21,6 +21,7 @@ async function bootstrap(failure?: 'mkdir' | 'mkdtemp' | 'setPath') {
   const exitCodes: number[] = [];
   let userData: string | undefined;
   let escaped: unknown;
+  let timeout: (() => void) | undefined;
   const error = Object.assign(new Error(`fixture ${failure} failed`), { code: 'ENOENT' });
   const fakeFs = {
     mkdirSync(directory: string, options: { recursive: boolean }) {
@@ -49,7 +50,7 @@ async function bootstrap(failure?: 'mkdir' | 'mkdtemp' | 'setPath') {
     // 在 Electron 就绪之前暂停；这些回归只验证启动，不渲染界面或调用网络。
     whenReady: () => new Promise<void>(() => {}),
     on: events.on.bind(events),
-    exit(code: number) { exitCodes.push(code); events.emit('will-quit'); },
+    exit(code: number) { exitCodes.push(code); },
     quit() { events.emit('will-quit'); },
   };
   try {
@@ -61,7 +62,7 @@ async function bootstrap(failure?: 'mkdir' | 'mkdtemp' | 'setPath') {
       },
       __dirname: path.dirname(scriptPath),
       console: { log() {}, error: (value: unknown) => errors.push(String(value)) },
-      setTimeout: () => 1,
+      setTimeout: (callback: () => void) => { timeout = callback; return 1; },
       clearTimeout() {},
       process: { exitCode: undefined },
     }, { filename: scriptPath });
@@ -69,7 +70,7 @@ async function bootstrap(failure?: 'mkdir' | 'mkdtemp' | 'setPath') {
     escaped = caught;
   }
   await new Promise(resolve => setImmediate(resolve));
-  return { operations, directories, prefixes, removed, errors, exitCodes, userData, escaped };
+  return { operations, directories, prefixes, removed, errors, exitCodes, userData, escaped, timeout };
 }
 
 test('界面验收复用 3.0 共享缓存，先创建父目录再创建隔离配置', async () => {
@@ -99,4 +100,15 @@ test('隔离配置创建后初始化失败，只清理该测试实例的临时�
   assert.equal(result.escaped, undefined);
   assert.deepEqual(result.exitCodes, [1]);
   assert.deepEqual(result.removed, [path.join(evidenceRoot, 'reference-settings-data-fixture')]);
+});
+
+
+test('界面验收超时主动清理隔离目录并以失败码退出', async () => {
+  const result = await bootstrap();
+  assert.ok(result.timeout);
+  result.timeout();
+  assert.deepEqual(result.exitCodes, [1]);
+  assert.deepEqual(result.removed, [path.join(evidenceRoot, 'reference-settings-data-fixture')]);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /timed out/);
 });
