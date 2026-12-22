@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
-import { exportReferenceVideo } from '../electron/services/referenceMedia';
+import { exportReferenceVideo, resolveReferenceMediaTools } from '../electron/services/referenceMedia';
 
 const require = createRequire(import.meta.url);
 const loadVerifier = () => require('../scripts/referenceMediaBundle.cjs').verifyReferenceMediaBundle;
@@ -28,7 +28,8 @@ function probe(_file: string, args: string[]) {
 test('Windows 配置随包提供媒体工具并在打包前检查，而不是依赖系统 PATH', () => {
   const config = require('../electron-builder.universal.cjs');
   assert.ok(config.win.extraResources?.some((entry: { to?: string }) => entry.to === 'reference-media'));
-  assert.equal(typeof config.beforePack, 'function');
+  const hook = typeof config.beforePack === 'string' ? require(config.beforePack) : config.beforePack;
+  assert.equal(typeof hook, 'function');
 });
 
 test('媒体资源缺失时明确阻止打包', async () => {
@@ -78,4 +79,25 @@ test('媒体导出将随包字体复制到工作目录，以相对路径处理�
     });
     assert.equal(filters.length, 2); for (const filter of filters) { assert.ok(filter.includes('fontfile=ai-watermark.ttf')); assert.ok(!filter.includes(root)); }
   } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+test('允许官网列出的 Gyan 固定版本源，不允许将浮动别名当版本锁定', async () => {
+  const verify = loadVerifier(); const { root, manifest } = await fixture();
+  try { manifest.upstream.url = 'https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip';
+    await fs.writeFile(path.join(root, 'bundle-manifest.json'), JSON.stringify(manifest)); assert.equal(verify(root, { run: probe }).success, true);
+    manifest.upstream.url = 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip';
+    await fs.writeFile(path.join(root, 'bundle-manifest.json'), JSON.stringify(manifest)); assert.throws(() => verify(root, { run: probe }), /固定|latest|版本/);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+test('自动发现安装资源目录，显式错误路径不能偷偷改用其他工具', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reference-installed-'));
+  const descriptor = Object.getOwnPropertyDescriptor(process, 'resourcesPath');
+  const oldFfmpeg = process.env.REFERENCE_MEDIA_FFMPEG_PATH, oldProbe = process.env.REFERENCE_MEDIA_FFPROBE_PATH;
+  try { const resources = path.join(root, 'resources'), tools = path.join(resources, 'reference-media'); await fs.mkdir(tools, { recursive:true });
+    const ffmpeg = path.join(tools,'ffmpeg.exe'), ffprobe = path.join(tools,'ffprobe.exe'); await fs.writeFile(ffmpeg,'fixture'); await fs.writeFile(ffprobe,'fixture');
+    Object.defineProperty(process,'resourcesPath',{configurable:true,value:resources}); delete process.env.REFERENCE_MEDIA_FFMPEG_PATH; delete process.env.REFERENCE_MEDIA_FFPROBE_PATH;
+    const result = resolveReferenceMediaTools(); assert.equal(result.ffmpegPath,ffmpeg); assert.equal(result.ffprobePath,ffprobe); assert.equal(result.source,'packaged');
+    assert.throws(() => resolveReferenceMediaTools(path.join(root,'missing.exe'),ffprobe), /指定|ffmpeg|不存在/);
+  } finally { if(descriptor)Object.defineProperty(process,'resourcesPath',descriptor);else delete (process as unknown as {resourcesPath?:string}).resourcesPath;
+    if(oldFfmpeg===undefined)delete process.env.REFERENCE_MEDIA_FFMPEG_PATH;else process.env.REFERENCE_MEDIA_FFMPEG_PATH=oldFfmpeg;
+    if(oldProbe===undefined)delete process.env.REFERENCE_MEDIA_FFPROBE_PATH;else process.env.REFERENCE_MEDIA_FFPROBE_PATH=oldProbe;await fs.rm(root,{recursive:true,force:true}); }
 });

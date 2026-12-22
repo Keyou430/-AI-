@@ -1,0 +1,29 @@
+{
+  "schemaVersion": 1,
+  "platform": "win32",
+  "arch": "x64",
+  "upstream": {
+    "sha256": "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd",
+    "license": "GPLv3",
+    "url": "https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip",
+    "version": "9.1"
+  },
+  "font": {
+    "fontSource": "https://api.github.com/repos/google/fonts/git/blobs/c672f98060af9b2c85fca704ebd5ad9a8717c1df",
+    "fontBlob": "c672f98060af9b2c85fca704ebd5ad9a8717c1df",
+    "fontSha256": "8cd08d97e89c24d0aa92edd2f0f4c8ee6195eee9b7c9f154865a58b02f0c1c0d",
+    "licenseSource": "https://api.github.com/repos/google/fonts/git/blobs/4430b85ac62998e2edb914360f9ebdfe43f4deaa",
+    "licenseBlob": "4430b85ac62998e2edb914360f9ebdfe43f4deaa"
+  },
+  "sourceReview": "internal-test-only; full static-dependency source and redistribution review pending",
+  "files": {
+    "FFmpeg-9.1-source.tar.xz": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+    "ffmpeg.exe": "ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07",
+    "ffprobe.exe": "df0199f606faa88e9ad192732a7c3987acfb647663534c297772e17730611a08",
+    "LICENSE-FFmpeg.txt": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "LICENSE-font.txt": "9af36190332437f5ecd09974de43c1f7c77a310a996cdd8ceb25628b458840e1",
+    "README-upstream.txt": "693a04eb542211fceb84169b073578311c0fed751d716ff90806e0818c71e780",
+    "SOURCE.txt": "d7c0a0b559301c88968cea7c2afbee50bf48bb2250af2aa7be0560d1156ff111",
+    "watermark.ttf": "8cd08d97e89c24d0aa92edd2f0f4c8ee6195eee9b7c9f154865a58b02f0c1c0d"
+  }
+}

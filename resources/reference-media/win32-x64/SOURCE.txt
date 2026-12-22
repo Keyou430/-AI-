@@ -1,0 +1,7 @@
+Reference media bundle for INTERNAL TESTING, Windows x64, application 3.0.1.
+FFmpeg / ffprobe: Gyan 9.1 essentials, unmodified executables, GPLv3 build.
+Archive: https://www.gyan.dev/ffmpeg/builds/packages/ffmpeg-9.1-essentials_build.zip
+Archive SHA-256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
+Matching FFmpeg release source is included as FFmpeg-9.1-source.tar.xz, obtained via HTTPS from https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz. No GPG signature verification was performed.
+Font: DM Sans, unmodified, SIL OFL 1.1. Original license included. Exact font and license Git blob URLs are recorded in bundle-manifest.json.
+IMPORTANT: the included FFmpeg source archive is NOT a complete corresponding-source bundle for all statically linked third-party libraries. Public/commercial redistribution remains blocked pending complete dependency-source and license/patent review. This notice is not a written source offer or a legal compliance certification. Do not present this internal test installer as cleared for public distribution.

@@ -1,3 +1,6 @@
 * text=auto eol=lf
 *.pdf binary
 *.docx binary
+
+# 许可证、字体及清单按上游原始字节保存，避免自动换行破坏校验值
+resources/reference-media/win32-x64/* -text

@@ -33,3 +33,6 @@ scripts/make_guide.cjs
 *.sha256
 auth-server-binding.json
 providers.encrypted*
+
+# 大型第三方源码归档随内部交付提供，不提交 Git
+resources/reference-media/win32-x64/*.tar.xz
