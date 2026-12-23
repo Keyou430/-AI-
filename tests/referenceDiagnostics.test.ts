@@ -76,8 +76,7 @@ async function fixture(t: TestContext) {
   };
   const logs = async () => {
     const files = await fs.readdir(logDirectory).catch(() => []);
-    return (await Promise.all(files.map(file => fs.readFile(path.join(logDirectory, file), 'utf8')))).join('').trim().split('
-').filter(Boolean).map(line => JSON.parse(line));
+    return (await Promise.all(files.map(file => fs.readFile(path.join(logDirectory, file), 'utf8')))).join('').trim().split(String.fromCharCode(10)).filter(Boolean).map(line => JSON.parse(line));
   };
   return { state, bridge, invoke, prepare, submit, logs, directory, restart: () => { bridge = createReferenceDesktopBridge(bridgeOptions); } };
 }
@@ -89,7 +88,7 @@ for (const mime of ['video/mp4', 'video/webm']) test('真实桥接与本地运�
   assert.ok(completed.shot.videoPreviewUrl.startsWith('data:' + mime + ';base64,'));
   f.restart(); assert.equal((await f.invoke({ op: 'state' })).project.shots[0].status, 'ready');
   await f.invoke({ op: 'shot.adopt', ...ids }); const calls = f.state.requests;
-  const preview = await f.invoke({ op: 'project.preview', projectId: ids.projectId }); assert.match(preview.previewUrl, /^data:video/mp4;base64,/);
+  const preview = await f.invoke({ op: 'project.preview', projectId: ids.projectId }); assert.ok(preview.previewUrl.startsWith('data:video/mp4;base64,'));
   const exported = await f.invoke({ op: 'project.export', projectId: ids.projectId, format: 'mp4' });
   assert.deepEqual(await fs.readFile(exported.download), video); assert.equal(f.state.requests, calls, '预览和导出不得重新调用付费模型');
 });
