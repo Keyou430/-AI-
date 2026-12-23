@@ -34,5 +34,7 @@ test('真实本地FFmpeg闭环：MP4提音、裁剪、PCM WAV及独立参考视�
   const silent=path.join(directory,'silent.mp4');await run(tools.ffmpegPath,['-loglevel','error','-i',input,'-an','-c:v','copy',silent]);await assert.rejects(prepareReferenceMedia(silent,path.join(directory,'silent-source.mp4'),'voiceSource'),(e:any) => e.code==='MEDIA_AUDIO_MISSING');
   const broken=path.join(directory,'broken.mp4');await fs.writeFile(broken,'not a video');await assert.rejects(prepareReferenceMedia(broken,path.join(directory,'broken-copy.mp4'),'voiceSource'),(e:any) => e.code==='MEDIA_DECODE_FAILED');
   await assert.rejects(prepareReferenceMedia(input,path.join(directory,'unused.mov'),'referenceVideo').then(() => prepareReferenceMedia('relative.mp4',path.join(directory,'bad.mp4'),'voiceSource')));
+  const wide=path.join(directory,'wide.mp4');await run(tools.ffmpegPath,['-loglevel','error','-f','lavfi','-i','color=c=blue:s=1920x240:r=30:d=2','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p',wide]);
+  const wideResult=await prepareReferenceMedia(wide,path.join(directory,'wide-normalized.mp4'),'referenceVideo');assert.equal(wideResult.durationMs,2000,'合法8:1视频转换后仍须满足最小短边');
   assert.deepEqual(await fs.readFile(input),original,'用户原始文件不可修改');
 });
