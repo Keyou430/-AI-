@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createReferenceDesktopBridge } from '../electron/services/referenceDesktopBridge';
 import { createReferenceProvider } from '../electron/services/referenceProviderAdapter';
+import { RuntimeLogger } from '../electron/services/runtimeLogger';
 
 const videoData = 'data:video/mp4;base64,' + Buffer.from('synthetic-reference-video').toString('base64');
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
@@ -13,17 +14,17 @@ const profile = (protocol: 'dashscope-happywan' | 'dashscope-wan-s2v' = 'dashsco
 async function fixture(t: any) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'reference-media-flows-'));
   t.after(() => fs.rm(root, {recursive:true, force:true}));
-  const calls: any[] = []; let picks = ['D:/synthetic/sample.mp4']; let durationMs = 10000;
-  const bridge = createReferenceDesktopBridge({root, listHistory:async()=>[], getHistory:async()=>undefined, exportVideo:async()=>'',
+  const calls: any[] = []; let picks = ['D:/synthetic/sample.mp4']; let durationMs = 10000; let supported = true;
+  const bridge = createReferenceDesktopBridge({root, logger:new RuntimeLogger(path.join(root,'logs')), listHistory:async()=>[], getHistory:async()=>undefined, exportVideo:async()=>'',
     media: {
       choose: async () => picks,
-      prepare: async (_source: string, destination: string, kind: string) => { await fs.writeFile(destination, 'synthetic-local-media'); return {type:kind === 'voiceSource' ? 'video/mp4' : 'video/mp4',durationMs,size:21,hasAudio:true}; },
+      prepare: async (_source: string, destination: string, kind: string) => { await fs.writeFile(destination, 'synthetic-local-media'); return {type:_source.endsWith('.wav') ? 'audio/wav' : 'video/mp4',durationMs,size:21,hasAudio:true}; },
       extractVoice: async (_source: string, destination: string) => { await fs.writeFile(destination, 'RIFF-synthetic-voice'); return {type:'audio/wav',durationMs:10000,size:20,hasAudio:true}; },
     },
-    cloud: async (_owner: string, request: any) => {calls.push(request); if(request.op === 'capabilities')return {referenceVideoSupported:true,providers:{cosyvoice:true,wan:true},mediaHost:true,frameGeneration:true}; if(request.op==='consent.get')return {}; if(request.op==='consent.set')return {consent:{granted:request.granted===true}}; throw Error('unexpected cloud operation');},
+    cloud: async (_owner: string, request: any) => {calls.push(request); if(request.op === 'capabilities')return {referenceVideoSupported:supported,providers:{cosyvoice:true,wan:true},mediaHost:true,frameGeneration:true}; if(request.op==='consent.get')return {}; if(request.op==='consent.set')return {consent:{granted:request.granted===true}}; if(request.op==='voice.enroll')return {voiceId:'fixture-voice',status:'ready'}; if(request.op==='shot.audio')return {assetId:'audio-1',content:'data:audio/wav;base64,UklGRg=='};if(request.op==='shot.frame')return {assetId:'frame-1',content:'data:image/png;base64,aW1hZ2U='};if(request.op==='shot.submit')return {shotId:'job-1'};throw Error('unexpected cloud operation');},
   } as any);
   const run = (op: string, input: any = {}, owner = 'alice') => bridge.run(owner,{op,...input} as any);
-  return {root, calls, run, setPicks:(next:string[])=>{picks=next;}, setDuration:(next:number)=>{durationMs=next;}};
+  return {root, calls, run, setPicks:(next:string[])=>{picks=next;}, setSupported:(value:boolean)=>{supported=value;}, setDuration:(next:number)=>{durationMs=next;}};
 }
 
 test('导入声音源只在本地执行，不自动登记、不调用供应商', async t => {
@@ -52,3 +53,22 @@ test('HappyWan先直传供应商临时OSS，再提交reference_video，不泄露
 test('S2V不能静默忽略参考视频，必须在网络前明确拒绝',async()=>{let calls=0;const p=createReferenceProvider(profile('dashscope-wan-s2v'),(async()=>{calls++;return json({output:{task_id:'unexpected'}});}) as typeof fetch);await assert.rejects(p.submitShot({imageUrl:'a',audioUrl:'b',resolution:'480P',referenceVideoDataUrls:[videoData]} as any),(e:any)=>e.code==='REFERENCE_VIDEO_UNSUPPORTED');assert.equal(calls,0);});
 test('未确认HappyWan风险时连临时素材都不能上传',async()=>{let calls=0;const p=createReferenceProvider(profile(),(async()=>{calls++;throw Error('unexpected');}) as typeof fetch);await assert.rejects(p.submitShot({imageUrl:'a',audioUrl:'b',resolution:'480P',referenceVideoDataUrls:[videoData]} as any));assert.equal(calls,0);});
 test('OSS上传域名不合法时拒绝，不向任意第三方提交素材',async()=>{let calls=0;const p=createReferenceProvider(profile(),(async()=>{calls++;return json({data:{upload_host:'https://unrelated.example/upload',upload_dir:'temp',oss_access_key_id:'a',policy:'b',signature:'c',x_oss_object_acl:'private',x_oss_forbid_overwrite:'true'}});}) as typeof fetch);await assert.rejects(p.submitShot({imageUrl:'a',audioUrl:'b',resolution:'480P',riskConfirmed:true,referenceVideoDataUrls:[videoData]} as any),/临时上传|upload/);assert.equal(calls,1);});
+
+async function prepareShot(f: Awaited<ReturnType<typeof fixture>>) {
+  const ok = async (op:string,input:any = {}) => {const r:any=await f.run(op,input);assert.equal(r.success,true,op+': '+JSON.stringify(r));return r.data;};
+  for(const kind of ['likeness','voice'])await ok('consent',{kind,granted:true});
+  const source=await ok('assets.media.import',{kind:'voiceSource'});
+  const sample=await ok('assets.voice.extract',{assetId:source.assets.find((a:any)=>a.role==='voiceSource').id,startMs:0,endMs:10000});
+  await ok('voice.enroll',{assetId:sample.asset.id,requestId:'voice',costConfirmed:true});
+  await ok('assets.import',{files:[{name:'portrait.png',type:'image/png',data:'aW1hZ2U=',role:'portrait',isPrimary:true}]});
+  const {project}=await ok('project.create',{source:'text',content:'仅使用用户确认的原始台词。'});
+  const ids={projectId:project.id,shotId:project.shots[0].id};
+  await ok('shot.audio',{...ids,requestId:'audio',costConfirmed:true});await ok('shot.frame',{...ids,requestId:'frame',costConfirmed:true});
+  await ok('shot.confirm',{...ids,audioConfirmed:true,frameConfirmed:true});
+  return ids;
+}
+test('仅导入并提取录样，不使用麦克风也能制备口播',async t=>{const f=await fixture(t);await prepareShot(f);assert.equal(f.calls.filter(c=>c.op==='shot.audio').length,1);});
+test('未裁剪的声音源WAV不能绕过录样流程直接登记',async t=>{const f=await fixture(t);for(const kind of ['likeness','voice'])await f.run('consent',{kind,granted:true});f.setPicks(['D:/synthetic/source.wav']);const imported:any=await f.run('assets.media.import',{kind:'voiceSource'});assert.equal(imported.success,true);const result=await f.run('voice.enroll',{assetId:imported.data.assets[0].id,requestId:'wrong-source',costConfirmed:true});assert.equal(result.success,false);assert.equal(f.calls.filter(c=>c.op==='voice.enroll').length,0);});
+test('提交只携带独立参考视频，不把声音源MP4作为视频参考；添加视频保留双确认',async t=>{const f=await fixture(t);const ids=await prepareShot(f);const imported:any=await f.run('assets.media.import',{kind:'referenceVideo'});assert.equal(imported.success,true);assert.equal(imported.data.project.shots[0].audioConfirmed,true);assert.equal(imported.data.project.shots[0].frameConfirmed,true);const submitted:any=await f.run('shot.submit',{...ids,requestId:'submit',costConfirmed:true,riskConfirmed:true});assert.equal(submitted.success,true,JSON.stringify(submitted));const call=f.calls.find(c=>c.op==='shot.submit');assert.equal(call.referenceVideoDataUrls.length,1);assert.ok(call.prompt.includes('原始台词'));const refused=await f.run('assets.media.import',{kind:'referenceVideo'});assert.equal(refused.success,false,'生成中不得更换参考视频');});
+test('未适配协议在收费提交前阻止，不静默丢弃参考视频',async t=>{const f=await fixture(t);const ids=await prepareShot(f);await f.run('assets.media.import',{kind:'referenceVideo'});f.setSupported(false);const result:any=await f.run('shot.submit',{...ids,requestId:'submit',costConfirmed:true,riskConfirmed:true});assert.equal(result.success,false);assert.equal(result.errorCode,'REFERENCE_VIDEO_UNSUPPORTED');assert.equal(f.calls.filter(c=>c.op==='shot.submit').length,0);});
+test('导入失败日志含动作和诊断编号，不含素材名、路径或Base64正文',async t=>{const f=await fixture(t);f.setPicks(['D:/private/local-sensitive.mp4','D:/private/local-sensitive-2.mp4']);f.setDuration(24000);await f.run('assets.media.import',{kind:'referenceVideo'});const logs=await fs.readdir(path.join(f.root,'logs'));const text=(await Promise.all(logs.map(file=>fs.readFile(path.join(f.root,'logs',file),'utf8')))).join('');assert.ok(text.includes('assets.media.import'));assert.ok(text.includes('operationId'));assert.ok(text.includes('REFERENCE_VIDEO_LIMIT'));assert.ok(!text.includes('local-sensitive'));assert.ok(!text.includes('D:/private'));assert.ok(!text.includes('base64'));const dirs=await fs.readdir(f.root,{withFileTypes:true});for(const dir of dirs.filter(d=>d.isDirectory() && d.name!=='logs'))assert.deepEqual(await fs.readdir(path.join(f.root,dir.name,'assets')),[]);});
