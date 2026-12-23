@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AuthError } from './authError';
+import { createReferenceDiagnostics, referenceDiagnosticAction, type ReferenceDiagnosticOptions } from './referenceDiagnostics';
 import { downloadReferenceAsset, generateReferenceFrame } from './referenceFrame';
 import type { ReferenceRole, ReferenceRouting, ReferenceProtocol, ResolvedReferenceModel } from './referenceProviderTypes';
 import { createReferenceProvider, isAllowedReferenceEndpoint, type AdaptedReferenceProvider } from './referenceProviderAdapter';
@@ -36,13 +37,13 @@ export type ReferenceResult =
   | { success: false; error: { code: string; message: string } };
 
 interface Consent { granted: boolean; noticeVersion: string; purpose: string; updatedAt: string; }
-interface Asset { id: string; ownerId: string; kind: AssetKind; url?: string; contentPath?: string; profileId?: string; status: 'ready' | 'deleted'; }
+interface Asset { id: string; ownerId: string; kind: AssetKind; url?: string; contentPath?: string; mimeType?: string; profileId?: string; status: 'ready' | 'deleted'; }
 interface Voice { id: string; ownerId: string; providerId: string; model: string; profileId?: string; status: 'pending' | 'ready' | 'deleting' | 'deleted'; }
 interface Shot { id: string; ownerId: string; audioAssetId: string; frameAssetId: string; providerTaskId: string; profileId?: string; status: 'submitted' | 'succeeded' | 'failed' | 'revoked'; resultAssetId?: string; }
 interface IdempotencyEntry { ownerId: string; op: ReferenceOp; fingerprint: string; status: 'pending' | 'done'; response?: ReferenceResult; }
 interface Store { version: 1; consents: Record<string, Partial<Record<Scope, Consent>>>; assets: Record<string, Asset>; voices: Record<string, Voice>; shots: Record<string, Shot>; idempotency: Record<string, IdempotencyEntry>; }
 
-export interface ReferenceCloudOptions {
+export interface ReferenceCloudOptions extends ReferenceDiagnosticOptions {
   dataDirectory: string;
   mediaHost?: MediaHost;
   providers?: ReferenceProvider[];
@@ -186,6 +187,7 @@ export class DashScopeReferenceProvider implements ReferenceProvider {
 
 export class ReferenceCloudService {
   private readonly file: string;
+  private readonly diagnostics: ReturnType<typeof createReferenceDiagnostics>;
   private readonly assetDirectory: string;
   private readonly store: Store;
   private readonly maxInlineBytes: number;
@@ -196,6 +198,7 @@ export class ReferenceCloudService {
   private readonly downloadAssetHelper: typeof downloadReferenceAsset;
 
   constructor(options: ReferenceCloudOptions) {
+    this.diagnostics = createReferenceDiagnostics(options);
     this.file = path.join(options.dataDirectory, 'reference-cloud.json');
     this.assetDirectory = path.join(options.dataDirectory, 'reference-assets');
     this.maxInlineBytes = options.maxInlineBytes ?? 2 * 1024 * 1024;
@@ -332,6 +335,7 @@ export class ReferenceCloudService {
     const filePath = path.join(this.assetDirectory, `${asset.id}.bin`);
     fs.writeFileSync(filePath, bytes, { mode: 0o600, flag: 'wx' });
     asset.contentPath = filePath;
+    asset.mimeType = match[1];
     this.store.assets[asset.id] = asset;
     return asset;
   }
@@ -511,11 +515,12 @@ export class ReferenceCloudService {
       if (op === 'asset.get') {
         const asset = this.store.assets[this.string(input.assetId, 'assetId')];
         if (!asset || asset.ownerId !== ownerId || asset.status !== 'ready') throw new AuthError('ASSET_NOT_FOUND', '资产不存在');
-        const content = asset.contentPath ? `data:application/octet-stream;base64,${fs.readFileSync(asset.contentPath).toString('base64')}` : asset.url;
+        const content = asset.contentPath ? `data:${asset.mimeType || (asset.kind === 'video' ? 'video/mp4' : 'application/octet-stream')};base64,${fs.readFileSync(asset.contentPath).toString('base64')}` : asset.url;
         return { success: true, data: { assetId: asset.id, kind: asset.kind, content } };
       }
       return this.fail('UNKNOWN_OPERATION', '不支持的 op');
     } catch (error) {
+      this.diagnostics.failure('reference.model.failed', referenceDiagnosticAction(input.op), error, error instanceof AuthError ? error.code : 'PROVIDER_ERROR');
       if (error instanceof ProviderNotConfiguredError) return this.fail('PROVIDER_NOT_CONFIGURED', '供应商或素材输入未配置，操作未提交');
       if (error instanceof AuthError) return this.fail(error.code, error.message);
       return this.fail('PROVIDER_ERROR', '模型供应商操作未确认成功；相同 requestId 不会自动重发');
@@ -526,6 +531,7 @@ export class ReferenceCloudService {
     if (shot.status !== 'submitted') return { success: true, data: { shotId: shot.id, status: shot.status, ...(shot.resultAssetId ? { assetId: shot.resultAssetId } : {}) } };
     const routed = this.snapshotProvider('video', routing, shot.profileId);
     const result = await routed.provider.pollShot(shot.providerTaskId);
+    if (result.status === 'failed') this.diagnostics.write('error', 'reference.task.failed', { kind: 'shot.poll', outcome: 'failed', errorCode: 'PROVIDER_TASK_FAILED' });
     if (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted) {
       shot.status = 'revoked';
       return this.fail('CONSENT_REVOKED', 'consent revoked');

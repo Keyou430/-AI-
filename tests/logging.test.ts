@@ -130,3 +130,16 @@ test('跨 UTC 日期写入新文件并保留前一天的日志', () => {
     assert.deepEqual(new Set(records(target).map(entry => entry.event)), new Set(['app.first-day','app.second-day']));
   } finally { globalThis.Date = OriginalDate; cleanup(target); }
 });
+
+test('麦克风和 Web Audio 异常保留标准名称，不落盘原始消息', () => {
+  const target = directory();
+  try {
+    const logger = new RuntimeLogger(target);
+    for (const name of ['NotAllowedError', 'NotReadableError', 'NotSupportedError', 'InvalidStateError', 'SecurityError', 'OverconstrainedError']) {
+      logger.write('error', 'reference.renderer.failed', { error: Object.assign(new Error('private-voice-script'), { name }) });
+    }
+    const entries = records(target);
+    assert.deepEqual(entries.map(entry => entry.error.name), ['NotAllowedError', 'NotReadableError', 'NotSupportedError', 'InvalidStateError', 'SecurityError', 'OverconstrainedError']);
+    assert.equal(JSON.stringify(entries).includes('private-voice-script'), false);
+  } finally { cleanup(target); }
+});

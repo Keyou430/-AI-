@@ -33,7 +33,8 @@ const ERROR_NAMES = new Set(['Error', 'TypeError', 'RangeError', 'ReferenceError
   'SyntaxError', 'URIError', 'EvalError', 'AggregateError', 'AuthError', 'AbortError',
   'TimeoutError', 'DOMException', 'APIError', 'AuthenticationError', 'PermissionDeniedError',
   'RateLimitError', 'InternalServerError', 'APIConnectionError', 'APIConnectionTimeoutError',
-  'BadRequestError', 'NotFoundError', 'ConflictError', 'UnprocessableEntityError']);
+  'BadRequestError', 'NotFoundError', 'ConflictError', 'UnprocessableEntityError',
+  'NotAllowedError', 'NotReadableError', 'NotSupportedError', 'InvalidStateError', 'SecurityError', 'OverconstrainedError']);
 
 export function summarizeRuntimeError(error: unknown, includeCause = true): Record<string, unknown> {
   // 原始错误消息可能包含上游接口回显的 Key、请求或响应正文，故只保留类型/码/位置。

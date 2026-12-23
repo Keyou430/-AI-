@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { AuthError } from './authError';
+import { createReferenceDiagnostics, type ReferenceDiagnosticOptions } from './referenceDiagnostics';
 import { ReferenceCloudService } from './referenceModelRuntime';
 import { validateReferenceRouting } from './referenceProviderRouting';
 import type { ReferenceRouting } from './referenceProviderTypes';
@@ -70,7 +71,7 @@ class LocalReferenceMedia {
   }
 }
 
-export interface LocalReferenceRuntimeOptions {
+export interface LocalReferenceRuntimeOptions extends ReferenceDiagnosticOptions {
   dataDirectory: string;
   ownerId: string;
   forbiddenOrigins?: string[];
@@ -80,6 +81,7 @@ export interface LocalReferenceRuntimeOptions {
 }
 
 export function createLocalReferenceRuntime(options: LocalReferenceRuntimeOptions) {
+  const diagnostics = createReferenceDiagnostics(options);
   if (typeof options.ownerId !== 'string' || !options.ownerId.trim() || options.ownerId.length > 128) throw new Error('本地运行器缺少有效账号');
   const ownerDirectory = path.join(path.resolve(options.dataDirectory), digest(options.ownerId).slice(0, 32));
   const media = new LocalReferenceMedia(path.join(ownerDirectory, 'inputs'), options.ownerId);
@@ -90,16 +92,27 @@ export function createLocalReferenceRuntime(options: LocalReferenceRuntimeOption
     await options.assertCurrent?.();
   };
   const guardedFetch: typeof fetch = async (input, init) => {
-    await assertCurrent();
-    const url = new URL(input instanceof Request ? input.url : String(input));
-    if (forbidden.has(url.origin)) throw new Error('鉴权服务器不能接收视频业务内容或模型密钥');
-    const signals = [options.signal, init?.signal, AbortSignal.timeout(150000)].filter((value): value is AbortSignal => !!value);
-    const response = await fetchImpl(input, { ...init, redirect: 'error', ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
-    await assertCurrent();
-    return response;
+    const started = performance.now();
+    const kind = init?.method === 'POST' ? 'POST' : 'GET';
+    try {
+      await assertCurrent();
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (forbidden.has(url.origin)) throw new Error('鉴权服务器不能接收视频业务内容或模型密钥');
+      const signals = [options.signal, init?.signal, AbortSignal.timeout(150000)].filter((value): value is AbortSignal => !!value);
+      const response = await fetchImpl(input, { ...init, redirect: 'error', ...(signals.length ? { signal: AbortSignal.any(signals) } : {}) });
+      await assertCurrent();
+      const durationMs = Math.round(performance.now() - started);
+      // HTTP 元信息可诊断限流/鉴权/上游故障；不记录地址、请求头、响应正文或签名下载链接。
+      if (!response.ok) diagnostics.failure('reference.network.failed', kind, Object.assign(new Error('Model HTTP request failed'), { status: response.status }), 'REFERENCE_HTTP_ERROR', durationMs);
+      else diagnostics.write('info', 'reference.network.completed', { kind, outcome: 'success', durationMs, reason: 'HTTP_' + response.status });
+      return response;
+    } catch (error) {
+      diagnostics.failure('reference.network.failed', kind, error, 'REFERENCE_NETWORK_ERROR', Math.round(performance.now() - started));
+      throw error;
+    }
   };
   // 不读取服务器模型环境变量；仅使用本机原系统设置显式选定的路由。
-  const service = new ReferenceCloudService({ dataDirectory: ownerDirectory, mediaHost: media, providers: [], providerFetch: guardedFetch, maxInlineBytes: 70 * 1024 * 1024 });
+  const service = new ReferenceCloudService({ dataDirectory: ownerDirectory, mediaHost: media, providers: [], providerFetch: guardedFetch, maxInlineBytes: 70 * 1024 * 1024, logger: options.logger, operationId: diagnostics.operationId });
   return {
     async call(request: Record<string, unknown>): Promise<Record<string, unknown>> {
       await assertCurrent();

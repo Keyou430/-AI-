@@ -93,7 +93,7 @@ test('客户端直连所选模型：音色、音频、画面、视频及重启�
     const completed = await call({ op: 'shot.poll', shotId: submitted.shotId, requestId: 'poll-1' });
     assert.equal(completed.status, 'succeeded');
     const video = await call({ op: 'asset.get', assetId: completed.assetId });
-    assert.match(String(video.content), /^data:application\/octet-stream;base64,/);
+    assert.match(String(video.content), /^data:video\/mp4;base64,/);
     assert.ok(network.length > 5); assert.ok(network.every(item => new URL(item.url).origin !== authOrigin));
     assert.ok(network.filter(item => item.url.startsWith(assetOrigin)).every(item => item.authorization === null));
     await t.test('重启后素材仍可读取，业务记录不保存 API Key 或内联媒体副本', async () => {
