@@ -47,6 +47,7 @@ test('正式桌面接线使用本地运行器，鉴权上下文不再提供业�
 
 test('客户端直连所选模型：音色、音频、画面、视频及重启恢复都不经过鉴权服务器', async t => {
   const { createLocalReferenceRuntime } = await import('../electron/services/referenceLocalRuntime');
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected network outside selected provider transport'); });
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'reference-local-runtime-'));
   const routing = settings();
   const network: Array<{ url: string; body?: any; authorization: string | null }> = [];

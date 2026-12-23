@@ -36,3 +36,6 @@ providers.encrypted*
 
 # 大型第三方源码归档随内部交付提供，不提交 Git
 resources/reference-media/win32-x64/*.tar.xz
+
+# 本机网页预览的私人业务记录，不上传仓库
+web-live/data/

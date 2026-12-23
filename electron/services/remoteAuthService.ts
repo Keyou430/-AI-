@@ -72,6 +72,15 @@ export class RemoteAuthService implements Pick<AuthService,
     }
   }
 
+  /** 只在主进程持有令牌；授权范围绑定到发起操作时的登录会话，切换账号即失效。 */
+  referenceContext(senderId: number, ownerId: string) {
+    const session = this.sessions.get(senderId);
+    const isCurrent = () => !!session && !session.controller.signal.aborted && session.user.id === ownerId && this.sessions.get(senderId) === session;
+    const assertCurrent = () => { if (!isCurrent()) throw new AuthError('AUTH_REQUIRED', '登录已变更，请重新打开本人出镜。'); };
+    assertCurrent();
+    return { isCurrent, assertCurrent, authority: this.baseUrl, signal: session!.controller.signal };
+  }
+
   hasSession(senderId: number): boolean { return this.sessions.has(senderId); }
 
   watchSession(senderId: number, onInvalidated: (error: unknown) => void, intervalMs = 30000,

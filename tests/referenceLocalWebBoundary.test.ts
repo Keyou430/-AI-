@@ -9,7 +9,7 @@ import { referenceProfileId } from '../electron/services/referenceProviderRoutin
 test('本机网页网关不将模型配置、脚本或素材转发给鉴权服务器', async () => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(),'reference-local-web-'));
   const calls: Array<{ url: string; body?: string }> = [];
-  const gateway = createGatewayServer({ staticRoot: directory, authOrigin: 'https://auth.example', port: 0, fetchImpl: async (input, init) => {
+  const gateway = createGatewayServer({ staticRoot: directory, dataDirectory: path.join(directory,'runtime'), authOrigin: 'https://auth.example', port: 0, fetchImpl: async (input, init) => {
     const url = String(input); calls.push({ url, body: init?.body ? String(init.body) : undefined });
     const route = new URL(url).pathname;
     if (route === '/v1/me') return Response.json({success:true,user:{id:'fixture-owner',role:'member'}});
