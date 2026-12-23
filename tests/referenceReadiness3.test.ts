@@ -8,10 +8,10 @@ import type { ReferenceSettingsInput } from '../electron/services/referenceProvi
 import { createReferenceDesktopBridge, type ReferenceDesktopBridgeDeps } from '../electron/services/referenceDesktopBridge';
 import { RemoteAuthService } from '../electron/services/remoteAuthService';
 
-const endpoint = 'https://dashscope.aliyuncs.com';
+const endpoint = '';
 const ready = { providers: { cosyvoice: true, wan: true }, frameGeneration: true, mediaHost: true };
 
-test('仅音色和分镜默认预填百炼通用地址，HappyWan 模型及空地址不变', () => {
+test('三项默认地址全部留空，HappyWan 模型和协议保留', () => {
   assert.equal(config.REFERENCE_DEFAULTS.voice.endpoint, endpoint);
   assert.equal(config.REFERENCE_DEFAULTS.frame.endpoint, endpoint);
   assert.equal(config.REFERENCE_DEFAULTS.video.endpoint, '');
@@ -19,7 +19,7 @@ test('仅音色和分镜默认预填百炼通用地址，HappyWan 模型及空�
   assert.equal(config.REFERENCE_DEFAULTS.video.model, 'happywan');
 });
 
-test('新表单预填实际地址且不共享可变默认对象，不回填任何密钥', () => {
+test('新表单不预填地址且不共享可变默认对象，不回填任何密钥', () => {
   const input = config.referenceSettingsForEditing();
   assert.equal(input.voice.endpoint, endpoint);
   assert.equal(input.frame.endpoint, endpoint);
@@ -29,7 +29,7 @@ test('新表单预填实际地址且不共享可变默认对象，不回填任�
   assert.equal(config.REFERENCE_DEFAULTS.voice.endpoint, endpoint);
 });
 
-test('旧百炼空地址只在初始化时补齐，不改原对象、模型和密钥来源', () => {
+test('旧配置包括空白地址均原样保留，不自动补地址或回显密钥', () => {
   const old = structuredClone(config.REFERENCE_DEFAULTS);
   old.voice.endpoint = ''; old.frame.endpoint = '   ';
   old.voice.model = 'custom-voice'; old.frame.credentialSource = 'own';
@@ -37,7 +37,7 @@ test('旧百炼空地址只在初始化时补齐，不改原对象、模型和�
   const before = structuredClone(old);
   const input = config.referenceSettingsForEditing(old);
   assert.equal(input.voice.endpoint, endpoint);
-  assert.equal(input.frame.endpoint, endpoint);
+  assert.equal(input.frame.endpoint, '   ');
   assert.equal(input.voice.model, 'custom-voice');
   assert.equal(input.frame.credentialSource, 'own');
   assert.equal(input.voice.apiKey, '');
@@ -58,8 +58,9 @@ test('自定义 reference-v1 的空地址不自动填成百炼', () => {
   for (const item of Object.values(config.referenceSettingsForEditing(custom))) assert.equal(item.endpoint, '');
 });
 
-test('预填不放松密钥绑定：不同域名仍拒绝复用或沿用旧密钥', () => {
+test('地址留空不放松密钥绑定：不同域名仍拒绝复用或沿用旧密钥', () => {
   const input = config.referenceSettingsForEditing();
+  input.voice.endpoint = 'https://voice.example';
   input.voice.apiKey = 'fixture-secret';
   input.video.endpoint = 'https://workspace.cn-beijing.maas.aliyuncs.com';
   assert.throws(() => config.referenceKey('video', input, {}), /不同域名/);
