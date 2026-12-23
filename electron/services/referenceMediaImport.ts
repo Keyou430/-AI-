@@ -74,7 +74,9 @@ export async function prepareReferenceMedia(source: string,target: string,kind: 
   const info=await inspect(source,kind);
   if(kind==='voiceSource'){await fs.copyFile(source,target,constants.COPYFILE_EXCL);return info;}
   const tools=resolveReferenceMediaTools();
-  await command(tools.ffmpegPath,['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe','-f',DEMUXERS[path.extname(source).toLowerCase()],'-i',source,'-map','0:v:0','-map','0:a:0?','-t',(info.durationMs/1000).toFixed(3),'-vf',"scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",'-r','30','-c:v','libx264','-preset','veryfast','-crf','23','-maxrate','2M','-bufsize','4M','-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-map_metadata','-1','-movflags','+faststart','-n',target]);
+  // 常规按 720p 边界缩放；极宽/竖片优先保留至少 240 像素短边，避免转换后反而违反输入限制。
+  const scale = "scale=w='min(iw,max(1280,240*iw/ih))':h='min(ih,max(720,240*ih/iw))':force_original_aspect_ratio=decrease:force_divisible_by=2";
+  await command(tools.ffmpegPath,['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe','-f',DEMUXERS[path.extname(source).toLowerCase()],'-i',source,'-map','0:v:0','-map','0:a:0?','-t',(info.durationMs/1000).toFixed(3),'-vf',scale,'-r','30','-c:v','libx264','-preset','veryfast','-crf','23','-maxrate','2M','-bufsize','4M','-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-map_metadata','-1','-movflags','+faststart','-n',target]);
   return inspect(target,'referenceVideo');
 }
 export async function extractReferenceVoice(source: string,target: string,startMs: number,endMs: number): Promise<ReferenceImportedMedia> {
