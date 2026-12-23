@@ -9,7 +9,7 @@ import { createReferenceProvider, isAllowedReferenceEndpoint, type AdaptedRefere
 import { validateReferenceRouting } from './referenceProviderRouting';
 
 export type ReferenceOp =
-  | 'capabilities' | 'consent.get' | 'consent.set' | 'voice.enroll' | 'voice.preview'
+  | 'capabilities' | 'consent.get' | 'consent.set' | 'voice.enroll' | 'voice.status' | 'voice.preview'
   | 'shot.audio' | 'shot.frame' | 'shot.submit' | 'shot.poll' | 'asset.get';
 type Scope = 'portrait' | 'voice';
 type ProviderName = 'cosyvoice' | 'wan';
@@ -19,6 +19,7 @@ export interface ReferenceProvider {
   readonly name: ProviderName;
   readonly configured: boolean;
   enrollVoice(input: { model: string; audioUrl: string; prefix: string }): Promise<{ providerId: string; status: 'OK' | 'DEPLOYING' | 'UNDEPLOYED' }>;
+  queryVoice?(providerId: string): Promise<'OK' | 'DEPLOYING' | 'UNDEPLOYED'>;
   deleteVoice(providerId: string): Promise<void>;
   previewVoice(input: { model: string; providerId: string; text: string }): Promise<{ assetUrl: string }>;
   submitShot(input: { imageUrl: string; audioUrl: string; resolution: '480P' | '720P'; riskConfirmed?: boolean }): Promise<{ taskId: string }>;
@@ -38,7 +39,7 @@ export type ReferenceResult =
 
 interface Consent { granted: boolean; noticeVersion: string; purpose: string; updatedAt: string; }
 interface Asset { id: string; ownerId: string; kind: AssetKind; url?: string; contentPath?: string; mimeType?: string; profileId?: string; status: 'ready' | 'deleted'; }
-interface Voice { id: string; ownerId: string; providerId: string; model: string; profileId?: string; status: 'pending' | 'ready' | 'deleting' | 'deleted'; }
+interface Voice { id: string; ownerId: string; providerId: string; model: string; profileId?: string; status: 'pending' | 'ready' | 'failed' | 'deleting' | 'deleted'; }
 interface Shot { id: string; ownerId: string; audioAssetId: string; frameAssetId: string; providerTaskId: string; profileId?: string; status: 'submitted' | 'succeeded' | 'failed' | 'revoked'; resultAssetId?: string; }
 interface IdempotencyEntry { ownerId: string; op: ReferenceOp; fingerprint: string; status: 'pending' | 'done'; response?: ReferenceResult; }
 interface Store { version: 1; consents: Record<string, Partial<Record<Scope, Consent>>>; assets: Record<string, Asset>; voices: Record<string, Voice>; shots: Record<string, Shot>; idempotency: Record<string, IdempotencyEntry>; }
@@ -54,7 +55,7 @@ export interface ReferenceCloudOptions extends ReferenceDiagnosticOptions {
 }
 
 class ProviderNotConfiguredError extends Error {}
-const OPS = new Set<ReferenceOp>(['capabilities', 'consent.get', 'consent.set', 'voice.enroll', 'voice.preview', 'shot.audio', 'shot.frame', 'shot.submit', 'shot.poll', 'asset.get']);
+const OPS = new Set<ReferenceOp>(['capabilities', 'consent.get', 'consent.set', 'voice.enroll', 'voice.status', 'voice.preview', 'shot.audio', 'shot.frame', 'shot.submit', 'shot.poll', 'asset.get']);
 const COST_OPS = new Set<ReferenceOp>(['voice.enroll', 'voice.preview', 'shot.audio', 'shot.frame', 'shot.submit']);
 const MUTATING_OPS = new Set<ReferenceOp>(['consent.set', 'voice.enroll', 'voice.preview', 'shot.audio', 'shot.frame', 'shot.submit']);
 const makeId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
@@ -137,6 +138,14 @@ export class DashScopeReferenceProvider implements ReferenceProvider {
     const status = detail.output?.status;
     if (status !== 'OK' && status !== 'DEPLOYING' && status !== 'UNDEPLOYED') throw new Error('provider-missing-voice-status');
     return { providerId, status };
+  }
+
+  async queryVoice(providerId: string): Promise<'OK' | 'DEPLOYING' | 'UNDEPLOYED'> {
+    if (this.name !== 'cosyvoice') throw new Error('unsupported-provider-operation');
+    const detail = await this.request('/api/v1/services/audio/tts/customization', 'POST', { model: 'voice-enrollment', input: { action: 'query_voice', voice_id: providerId } });
+    const status = detail.output?.status;
+    if (status !== 'OK' && status !== 'DEPLOYING' && status !== 'UNDEPLOYED') throw new AuthError('VOICE_STATUS_UNKNOWN', '供应商返回未知音色状态');
+    return status;
   }
 
   async deleteVoice(providerId: string) {
@@ -400,13 +409,28 @@ export class ReferenceCloudService {
           return { success: true, data: { voiceId: voice.id, status: voice.status, model } };
         }, profileId);
       }
+      if (op === 'voice.status') {
+        const voice = this.store.voices[this.string(input.voiceId, 'voiceId')];
+        if (!voice || voice.ownerId !== ownerId || voice.status === 'deleted' || voice.status === 'deleting') throw new AuthError('ASSET_NOT_FOUND', '音色不存在');
+        this.requireConsent(ownerId, 'voice');
+        const routed = this.snapshotProvider('voice', routing, voice.profileId);
+        if (!routed.provider.queryVoice) throw new AuthError('VOICE_STATUS_UNSUPPORTED', '所选适配器尚未支持音色状态查询，请升级该适配器；不要重复登记');
+        // 只查询登记时绑定的供应商，不重建音色、不重新发送录样、不重试收费动作。
+        const status = await routed.provider.queryVoice(voice.providerId);
+        this.requireConsent(ownerId, 'voice');
+        if (status !== 'OK' && status !== 'DEPLOYING' && status !== 'UNDEPLOYED') throw new AuthError('VOICE_STATUS_UNKNOWN', '供应商返回未知音色状态');
+        voice.status = status === 'OK' ? 'ready' : status === 'DEPLOYING' ? 'pending' : 'failed';
+        this.persist();
+        this.diagnostics.write(voice.status === 'failed' ? 'warn' : 'info', 'reference.voice.status', { kind: 'voice.status', targetId: voice.id, reason: voice.status, outcome: voice.status === 'failed' ? 'failed' : 'success' });
+        return { success: true, data: { voiceId: voice.id, status: voice.status, model: voice.model } };
+      }
       if (op === 'voice.preview') {
         const voiceForBinding = this.store.voices[String(input.voiceId)];
         return await this.runOnce(ownerId, input, op, () => {
           this.requireConsent(ownerId, 'voice');
           this.string(input.voiceId, 'voiceId'); this.string(input.text, 'text', 5000);
           const voice = this.store.voices[String(input.voiceId)];
-          if (!voice || voice.ownerId !== ownerId || voice.status !== 'ready') throw new AuthError('ASSET_NOT_FOUND', 'voice not found');
+          this.requireReadyVoice(ownerId, voice);
         }, async () => {
           const voice = this.store.voices[String(input.voiceId)];
           const routed = this.snapshotProvider('voice', routing, voice.profileId);
@@ -425,7 +449,7 @@ export class ReferenceCloudService {
           if (!this.mediaHost?.configured) throw new AuthError('MEDIA_HOST_NOT_CONFIGURED', 'media host is not configured');
           if (input.voiceId !== undefined || input.text !== undefined) {
             const voice = this.store.voices[this.string(input.voiceId, 'voiceId')];
-            if (!voice || voice.ownerId !== ownerId || voice.status !== 'ready') throw new AuthError('ASSET_NOT_FOUND', 'voice not found');
+            this.requireReadyVoice(ownerId, voice);
             this.string(input.text, 'text', 5000);
             this.snapshotProvider('voice', routing, voice.profileId);
           } else this.dataUrl(input.dataUrl, 'dataUrl', 'audio');
@@ -520,11 +544,18 @@ export class ReferenceCloudService {
       }
       return this.fail('UNKNOWN_OPERATION', '不支持的 op');
     } catch (error) {
-      this.diagnostics.failure('reference.model.failed', referenceDiagnosticAction(input.op), error, error instanceof AuthError ? error.code : 'PROVIDER_ERROR');
+      this.diagnostics.failure('reference.model.failed', referenceDiagnosticAction(input.op), error, error instanceof AuthError ? error.code : input.op === 'voice.status' ? 'VOICE_STATUS_QUERY_FAILED' : 'PROVIDER_ERROR');
       if (error instanceof ProviderNotConfiguredError) return this.fail('PROVIDER_NOT_CONFIGURED', '供应商或素材输入未配置，操作未提交');
       if (error instanceof AuthError) return this.fail(error.code, error.message);
+      if (input.op === 'voice.status') return this.fail('VOICE_STATUS_QUERY_FAILED', '音色状态查询未成功，已保留原状态。请稍后刷新；自选网关须支持 voice.status，请勿重复登记');
       return this.fail('PROVIDER_ERROR', '模型供应商操作未确认成功；相同 requestId 不会自动重发');
     }
+  }
+
+  private requireReadyVoice(ownerId: string, voice: Voice | undefined): asserts voice is Voice {
+    if (!voice || voice.ownerId !== ownerId || voice.status === 'deleted' || voice.status === 'deleting') throw new AuthError('ASSET_NOT_FOUND', '音色不存在');
+    if (voice.status === 'pending') throw new AuthError('VOICE_NOT_READY', '音色仍在部署中，请刷新音色状态，不要重复登记');
+    if (voice.status !== 'ready') throw new AuthError('VOICE_UNAVAILABLE', '音色部署失败或不可用，请检查供应商状态');
   }
 
   private async pollShot(ownerId: string, shot: Shot, routing?: ReferenceRouting): Promise<ReferenceResult> {

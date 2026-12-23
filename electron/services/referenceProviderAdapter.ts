@@ -63,6 +63,15 @@ function text(value: unknown, field: string): string {
   return value.trim();
 }
 
+function voiceStatus(value: unknown, allowMissing = false): 'OK' | 'DEPLOYING' | 'UNDEPLOYED' {
+  if (value === undefined && allowMissing) return 'DEPLOYING';
+  const status = typeof value === 'string' ? value.toUpperCase() : '';
+  if (status === 'OK' || status === 'READY') return 'OK';
+  if (status === 'DEPLOYING' || status === 'PENDING') return 'DEPLOYING';
+  if (status === 'UNDEPLOYED' || status === 'FAILED') return 'UNDEPLOYED';
+  throw Object.assign(new Error('供应商返回未知音色状态，请检查适配协议'), { code: 'VOICE_STATUS_UNKNOWN' });
+}
+
 function outputOf(value: Record<string, unknown>): Record<string, unknown> {
   return value.output && typeof value.output === 'object' && !Array.isArray(value.output) ? value.output as Record<string, unknown> : {};
 }
@@ -106,17 +115,24 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
   async enrollVoice(input: { model: string; audioUrl: string; prefix: string }) {
     if (this.profile.protocol === 'reference-v1') {
       const data = await this.gateway('voice.enroll', { audioUrl: input.audioUrl, prefix: input.prefix });
-      return { providerId: text(data.voiceId ?? data.providerId, 'voice-id'), status: (data.status === 'DEPLOYING' ? 'DEPLOYING' : 'OK') as 'OK' | 'DEPLOYING' | 'UNDEPLOYED' };
+      return { providerId: text(data.voiceId ?? data.providerId, 'voice-id'), status: voiceStatus(data.status, true) };
     }
     if (this.profile.protocol !== 'dashscope-cosyvoice') throw new Error('unsupported-provider-operation');
     const response = await this.request('/api/v1/services/audio/tts/customization', {
       model: 'voice-enrollment', input: { action: 'create_voice', target_model: input.model, audio: input.audioUrl, prefix: input.prefix },
     });
     const providerId = text(outputOf(response).voice_id, 'voice-id');
+    return { providerId, status: await this.queryVoice(providerId) };
+  }
+
+  async queryVoice(providerId: string): Promise<'OK' | 'DEPLOYING' | 'UNDEPLOYED'> {
+    if (this.profile.protocol === 'reference-v1') {
+      const data = await this.gateway('voice.status', { voiceId: providerId });
+      return voiceStatus(data.status);
+    }
+    if (this.profile.protocol !== 'dashscope-cosyvoice') throw new Error('unsupported-provider-operation');
     const detail = await this.request('/api/v1/services/audio/tts/customization', { model: 'voice-enrollment', input: { action: 'query_voice', voice_id: providerId } });
-    const status = outputOf(detail).status;
-    if (status !== 'OK' && status !== 'DEPLOYING' && status !== 'UNDEPLOYED') throw new Error('provider-missing-voice-status');
-    return { providerId, status: status as 'OK' | 'DEPLOYING' | 'UNDEPLOYED' };
+    return voiceStatus(outputOf(detail).status);
   }
 
   async deleteVoice(providerId: string): Promise<void> {

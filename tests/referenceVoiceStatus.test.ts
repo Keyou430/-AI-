@@ -6,6 +6,7 @@ import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createLocalReferenceRuntime } from '../electron/services/referenceLocalRuntime';
+import { DashScopeReferenceProvider, ReferenceCloudService } from '../electron/services/referenceModelRuntime';
 import { createReferenceDesktopBridge } from '../electron/services/referenceDesktopBridge';
 import { createReferenceProvider } from '../electron/services/referenceProviderAdapter';
 import { referenceProfileId } from '../electron/services/referenceProviderRouting';
@@ -93,7 +94,7 @@ test('旧版已登记状态通过查询恢复，重启后仍保留真实就绪�
 test('查询拒绝其他账号和已撤回的音色，不绕过用途同意', async t => {
   const f = await fixture(t); const voiceId = (await f.enroll()).voice.voiceId;
   const other = createLocalReferenceRuntime({ dataDirectory: path.join(f.directory, 'runtime'), ownerId: 'other-owner' });
-  await assert.rejects(other.call({ op: 'voice.status', voiceId, referenceRouting: f.routing }));
+  await assert.rejects(other.call({ op: 'voice.status', voiceId, referenceRouting: f.routing }), { code: 'ASSET_NOT_FOUND' });
   await f.invoke({ op: 'consent', kind: 'voice', granted: false }); const calls = f.state.requests.length;
   assert.equal((await f.response({ op: 'voice.status' })).success, false); assert.equal(f.state.requests.length, calls);
 });
@@ -107,4 +108,36 @@ test('原生状态查询复用 query_voice 而非 create_voice', async () => {
 test('界面部署中显示查询入口并关闭试听，不能显示假就绪', () => {
   const html = renderToStaticMarkup(React.createElement(ReferenceVoicePanel, { busy: false, recording: false, recordingMs: 0, enrolled: true, canUseVoice: true, voice: { voiceId: 'id', status: 'pending' }, onRecord() {}, onEnroll() {}, onPreview() {}, onRefreshVoice() {} } as any));
   assert.ok(html.includes('刷新音色状态')); assert.ok(html.includes('部署中')); assert.equal(html.includes('voice-audition-text'), false);
+});
+
+test('自选网关没有返回登记状态时保持部署中，不默认为就绪', async t => {
+  const f = await fixture(t); f.state.status = undefined; assert.equal((await f.enroll()).voice.status, 'pending');
+  assert.equal((await f.response({ op: 'voice.status' })).success, false);
+  assert.equal((await f.invoke({ op: 'state' })).voice.status, 'pending');
+});
+test('待就绪音色不能通过逐镜口播绕过试听门禁', async t => {
+  const f = await fixture(t); const voiceId = (await f.enroll()).voice.voiceId;
+  await assert.rejects(f.runtime.call({ op: 'shot.audio', voiceId, text: '尚未就绪的台词', requestId: 'blocked-audio', costConfirmed: true, referenceRouting: f.routing }), { code: 'VOICE_NOT_READY' });
+  assert.equal(f.state.requests.filter(r => r.op === 'voice.preview').length, 0);
+});
+test('音色就绪后界面开放换句试听，不再显示部署中', () => {
+  const html = renderToStaticMarkup(React.createElement(ReferenceVoicePanel, { busy: false, recording: false, recordingMs: 0, enrolled: true, canUseVoice: true, voice: { voiceId: 'id', status: 'ready' }, onRecord() {}, onEnroll() {}, onPreview() {}, onRefreshVoice() {} } as any));
+  assert.ok(html.includes('voice-audition-text')); assert.equal(html.includes('音色部署中'), false);
+});
+
+test('历史原生适配器同样提供只读音色详情查询', async () => {
+  const calls: any[] = []; const provider = new DashScopeReferenceProvider('cosyvoice', 'https://fixture.cn-beijing.maas.aliyuncs.com', 'fixture-key', 'cosyvoice-fixture', (async (_input, init) => { calls.push(JSON.parse(String(init?.body))); return Response.json({ output: { status: 'DEPLOYING' } }); }) as typeof fetch);
+  assert.equal(await provider.queryVoice('old-provider-id'), 'DEPLOYING');
+  assert.deepEqual(calls[0].input, { action: 'query_voice', voice_id: 'old-provider-id' });
+});
+test('没有状态查询能力的旧适配器明确拒绝，不重复登记', async t => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'reference-voice-status-'));
+  t.after(async () => { assert.equal(path.dirname(directory), path.resolve(os.tmpdir())); await fs.rm(directory, { recursive: true, force: true }); });
+  let enrollments = 0;
+  const provider: any = { name: 'cosyvoice', configured: true, enrollVoice: async () => { enrollments++; return { providerId: 'legacy-voice', status: 'DEPLOYING' }; }, deleteVoice: async () => {} };
+  const service = new ReferenceCloudService({ dataDirectory: directory, providers: [provider], mediaHost: { configured: true, put: () => 'https://fixture.example/sample.wav', revoke() {} } });
+  await service.execute('owner', { op: 'consent.set', scope: 'voice', granted: true, requestId: 'consent', noticeVersion: 'test', purpose: '本人音色测试' });
+  const enrolled: any = await service.execute('owner', { op: 'voice.enroll', audio: 'data:audio/wav;base64,' + Buffer.from('RIFF-fixture').toString('base64'), requestId: 'one-enrollment', costConfirmed: true });
+  assert.equal(enrolled.success, true); const result: any = await service.execute('owner', { op: 'voice.status', voiceId: enrolled.data.voiceId });
+  assert.equal(result.success, false); assert.equal(result.error.code, 'VOICE_STATUS_UNSUPPORTED'); assert.equal(enrollments, 1);
 });

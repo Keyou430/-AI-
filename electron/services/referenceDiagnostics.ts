@@ -10,7 +10,7 @@ export interface ReferenceDiagnosticOptions {
 const ACTIONS = new Set([
   'state', 'consent', 'assets.import', 'assets.remove', 'assets.record', 'asset.preview',
   'history.list', 'project.create', 'project.preview', 'project.export',
-  'voice.enroll', 'voice.preview', 'shot.update', 'shot.audio', 'shot.frame', 'shot.confirm',
+  'voice.enroll', 'voice.status', 'voice.preview', 'shot.update', 'shot.audio', 'shot.frame', 'shot.confirm',
   'shot.submit', 'shot.poll', 'shot.adopt', 'shot.download', 'capabilities', 'consent.get', 'consent.set',
   'recording.start', 'recording.stop', 'shot.submit.batch', 'preview.audio', 'preview.video', 'preview.image',
 ]);
