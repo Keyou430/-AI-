@@ -13,6 +13,7 @@ const view = read('src/views/ReferenceVideoView.tsx');
 test('本人出镜页面不再展示模型信息、后端警告和重复技术说明', () => {
   assert.doesNotMatch(view, /新任务模型：|modelInfo|setWarnings|warnings[.]map/);
   assert.doesNotMatch(view, /不伪造SRT|原生字幕由视频模型|reference-speech-rate-help|鉴权服务器/);
+  assert.doesNotMatch(view, /语速仅通过独立表演指令引导|只提交一次HappyWan视频生成|这里只保留一个播放器|整片下载后即可预览和保存|历史任务只预览首个已有视频/);
   assert.doesNotMatch(read('electron/services/referenceModelRuntime.ts'), /HappyWan reference_audio only preserves/);
 });
 

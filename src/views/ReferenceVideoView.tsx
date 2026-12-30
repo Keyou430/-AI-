@@ -393,7 +393,6 @@ export function ReferenceVideoView() {
           <h2 className='font-semibold'>{project?.title || '尚未创建项目'} · 完整成片</h2>
           {project?.task?.mode==='single-pass' && typeof project.task.settings.durationSec==='number' && <p className='mt-2 text-xs text-muted-foreground'>本次请求时长：{project.task.settings.durationSec===-1?'模型智能时长':project.task.settings.durationSec+'秒'}{project.task.settings.durationMode==='narration'?' · 按台词估算，不使用样音时长':''}</p>}
           {project?.task?.settings.speechRate && <p className='mt-2 text-xs text-muted-foreground'>本次口播语速：{SPEECH_RATE_LABELS[project.task.settings.speechRate]}</p>}
-          <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>这里只保留一个播放器。整片下载后即可预览和保存，不受字幕处理或总状态影响。历史任务只预览首个已有视频，保存时分别导出所有已下载片段，不拼接。</p>
           <div className='mt-3 flex flex-wrap items-center gap-2'>
             <Button size='sm' onClick={()=>setTab('shots')}>返回台词</Button>
             {project&&<Button size='sm' disabled={!!busy} onClick={()=>void run('project.status',refreshCompleteProject)}><RefreshCw/>刷新状态</Button>}
