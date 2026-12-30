@@ -1,5 +1,6 @@
 import type { ReferenceProviderFailure } from './referenceProviderFailure';
-export type ReferenceAspectRatio = '9:16' | '16:9';
+export type ReferenceAspectRatio = 'adaptive' | '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16' | 'UHD' | 'DCI';
+export type ReferenceResolution = '480P' | '720P' | '1080P' | '4K';
 export type ReferenceSpeechRate = 'slow' | 'normal' | 'fast';
 export interface ReferenceNarrationTiming {
   version: 1;
@@ -9,10 +10,10 @@ export interface ReferenceNarrationTiming {
 }
 export interface ReferenceProjectSettings {
   aspectRatio: ReferenceAspectRatio;
-  resolution: '480P' | '720P';
+  resolution: ReferenceResolution;
   subtitles: boolean;
   durationSec?: number;
-  durationMode?: 'narration' | 'manual';
+  durationMode?: 'auto' | 'narration' | 'manual';
   speechRate?: ReferenceSpeechRate;
   subtitleKeywords?: string[];
 }

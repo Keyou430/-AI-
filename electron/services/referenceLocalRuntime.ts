@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { REFERENCE_IMAGE_MAX_BYTES } from '../shared/referenceVideoCapabilities';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { AuthError } from './authError';
@@ -27,10 +28,11 @@ class LocalReferenceMedia {
 
   put(ownerId: string, scope: Scope, dataUrl: string): string {
     this.checkOwner(ownerId);
-    const match = /^data:([a-z0-9/+-]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(dataUrl);
+    const canonical = dataUrl.replace(/^data:audio[/]mp3;/, 'data:audio/mpeg;').replace(/^data:audio[/]x-wav;/, 'data:audio/wav;');
+    const match = /^data:([a-z0-9/+-]+);base64,([A-Za-z0-9+/]+={0,2})$/.exec(canonical);
     if (!match || !extensions[match[1]] || (scope === 'portrait') !== match[1].startsWith('image/')) throw new Error('本地素材类型无效');
     const bytes = Buffer.from(match[2], 'base64');
-    if (!bytes.length || bytes.length > (scope === 'portrait' ? 10 : 50) * 1024 * 1024) throw new Error('本地素材大小超出限制');
+    if (!bytes.length || bytes.length > (scope === 'portrait' ? REFERENCE_IMAGE_MAX_BYTES : 50 * 1024 * 1024)) throw new Error('本地素材大小超出限制');
     const directory = path.join(this.root, scope);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.checkPath(directory);
@@ -74,6 +76,7 @@ class LocalReferenceMedia {
 export interface LocalReferenceRuntimeOptions extends ReferenceDiagnosticOptions {
   dataDirectory: string;
   ownerId: string;
+  defaultMaterialUse?: boolean;
   forbiddenOrigins?: string[];
   fetch?: typeof fetch;
   assertCurrent?: () => void | Promise<void>;
@@ -112,7 +115,7 @@ export function createLocalReferenceRuntime(options: LocalReferenceRuntimeOption
     }
   };
   // 不读取服务器模型环境变量；仅使用本机原系统设置显式选定的路由。
-  const service = new ReferenceCloudService({ dataDirectory: ownerDirectory, mediaHost: media, providers: [], providerFetch: guardedFetch, maxInlineBytes: 70 * 1024 * 1024, logger: options.logger, operationId: diagnostics.operationId });
+  const service = new ReferenceCloudService({ dataDirectory: ownerDirectory, mediaHost: media, defaultMaterialUse: options.defaultMaterialUse ?? true, providers: [], providerFetch: guardedFetch, maxInlineBytes: 70 * 1024 * 1024, logger: options.logger, operationId: diagnostics.operationId });
   return {
     async call(request: Record<string, unknown>): Promise<Record<string, unknown>> {
       await assertCurrent();

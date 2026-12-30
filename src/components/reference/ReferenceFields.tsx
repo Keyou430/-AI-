@@ -4,7 +4,7 @@ import type { ReferenceVideoAsset } from '../../types/referenceVideo';
 export type ReferenceTab = 'setup' | 'shots' | 'jobs';
 
 export function ReferenceTabs({ tab, setTab }: { tab: ReferenceTab; setTab: (tab: ReferenceTab) => void }) {
-  return (<div className="border-b bg-card px-4 md:px-6"><div className="flex gap-1 overflow-x-auto">{([['setup', '同意与素材'], ['shots', '完整台词'], ['jobs', '任务与导出']] as const).map(([id, label]) => <button key={id} type="button" aria-current={tab === id ? 'step' : undefined} onClick={() => setTab(id)} className={`border-b-2 px-3 py-3 text-sm font-medium ${tab === id ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}>{label}</button>)}</div></div>);
+  return (<div className="border-b bg-card px-4 md:px-6"><div className="flex gap-1 overflow-x-auto">{([['setup', '本人素材'], ['shots', '完整台词'], ['jobs', '任务与导出']] as const).map(([id, label]) => <button key={id} type="button" aria-current={tab === id ? 'step' : undefined} onClick={() => setTab(id)} className={`border-b-2 px-3 py-3 text-sm font-medium ${tab === id ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground'}`}>{label}</button>)}</div></div>);
 }
 
 interface Option { id: string; title?: string }

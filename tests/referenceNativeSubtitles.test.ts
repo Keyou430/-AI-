@@ -22,7 +22,7 @@ test('可选关键词规范化、去重、保存到冻结计划，不丢失用�
  assert.deepEqual((p.settings as any).subtitleKeywords,['视频','有效转化']);assert.deepEqual((p as any).nativeSubtitleKeywords.slice(0,2),['视频','有效转化']);assert.equal((p as any).nativeSubtitleVersion,1);
 });
 test('非法关键词和不在台词的重点词在规划前明确拒绝',()=>{
- for(const subtitleKeywords of ['错误格式',[3],[''],['字'.repeat(21)],['a'+nl+'b'],Array.from({length:13},(_,i)=>String(i))])assert.throws(()=>plan(undefined,{subtitleKeywords}),e=>(e as any).code==='INVALID_SUBTITLE_KEYWORDS');
+ for(const subtitleKeywords of ['错误格式',[3],[''],['字'.repeat(25001)],['a'+nl+'b']])assert.throws(()=>plan(undefined,{subtitleKeywords}),e=>(e as any).code==='INVALID_SUBTITLE_KEYWORDS');
  assert.throws(()=>plan(undefined,{subtitleKeywords:['不存在的关键词']}),e=>(e as any).code==='INVALID_SUBTITLE_KEYWORDS');
 });
 test('台词中的引号、角引号与换行保持为数据，字幕使用JSON字符串引用',()=>{

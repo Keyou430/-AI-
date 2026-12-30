@@ -1,18 +1,22 @@
-const MAX_KEYWORDS = 12;
-const MAX_KEYWORD_LENGTH = 20;
+const MAX_KEYWORDS_BUDGET = 25000;
 const controls = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']');
 function problem(message: string): never {
   throw Object.assign(new Error(message), { code: 'INVALID_SUBTITLE_KEYWORDS' });
 }
 export function validateNativeSubtitleKeywords(value: unknown): string[] | undefined {
   if (value === undefined) return undefined;
-  if (!Array.isArray(value) || value.length > MAX_KEYWORDS) problem('字幕重点词须为最多12项的列表');
+  if (!Array.isArray(value)) problem('字幕重点词须为文字列表');
   const result: string[] = [];
+  let budget = 0;
   for (const item of value) {
     if (typeof item !== 'string') problem('字幕重点词必须为文字');
     const word = item.trim();
-    if (!word || Array.from(word).length > MAX_KEYWORD_LENGTH || controls.test(word)) problem('单个字幕重点词须为1～20字，且不能包含控制字符');
-    if (!result.includes(word)) result.push(word);
+    if (!word || controls.test(word)) problem('字幕重点词不能为空或包含控制字符');
+    if (!result.includes(word)) {
+      budget += JSON.stringify(word).length + 1;
+      if (budget > MAX_KEYWORDS_BUDGET) problem('字幕重点词超过完整提示词预算，请精简');
+      result.push(word);
+    }
   }
   return result;
 }
@@ -26,7 +30,7 @@ export function buildNativeSubtitlePrompt(narration: string, requested?: string[
   const sentences = narration.split(newline).flatMap(line => line.match(/[^。！？!?；;]+[。！？!?；;]*/gu) || []).map(line => line.trim()).filter(Boolean);
   const keywords = [...manual];
   const add = (word: string) => {
-    if (word && Array.from(word).length <= MAX_KEYWORD_LENGTH && narration.includes(word) && !keywords.includes(word) && keywords.length < MAX_KEYWORDS) keywords.push(word);
+    if (word && narration.includes(word) && !keywords.includes(word)) keywords.push(word);
   };
   for (const sentence of sentences) {
     for (const match of sentence.matchAll(/(?:关键(?:是|在于)?|重点(?:是|在于)?|核心(?:是|在于)?|记住|必须|只需)[：:，, ]*([^，,。！？!?；;：:]+)/gu)) {

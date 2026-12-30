@@ -25,6 +25,7 @@ test('真实本地FFmpeg闭环：MP4提音、裁剪、PCM WAV及独立参考视�
   await run(tools.ffmpegPath,['-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=320x240:r=30:d=6','-f','lavfi','-i','sine=frequency=440:sample_rate=44100:duration=6','-c:v','libx264','-preset','ultrafast','-pix_fmt','yuv420p','-c:a','aac','-shortest','-y',input]);
   const original=await fs.readFile(input);const staged=path.join(directory,'source.mp4');
   const source=await prepareReferenceMedia(input,staged,'voiceSource');assert.equal(source.type,'video/mp4');assert.ok(source.hasAudio);assert.deepEqual(await fs.readFile(staged),original);
+  const nativeSample=await extractReferenceVoice(staged,path.join(directory,'native-sample.wav'),1000,3000,true);assert.equal(nativeSample.durationMs,2000);
   const wav=path.join(directory,'sample.wav');const sample=await extractReferenceVoice(staged,wav,1000,6000);assert.equal(sample.durationMs,5000);
   const bytes=await fs.readFile(wav);assert.equal(bytes.toString('ascii',0,4),'RIFF');assert.equal(bytes.readUInt16LE(20),1);assert.equal(bytes.readUInt16LE(22),1);assert.equal(bytes.readUInt32LE(24),16000);assert.equal(bytes.readUInt16LE(34),16);
   const reference=await prepareReferenceMedia(input,path.join(directory,'reference.mp4'),'referenceVideo');assert.equal(reference.type,'video/mp4');assert.ok(reference.durationMs >= 5900 && reference.durationMs <= 6100);assert.ok(reference.hasAudio);

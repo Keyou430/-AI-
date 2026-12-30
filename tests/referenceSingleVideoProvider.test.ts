@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {createReferenceProvider} from '../electron/services/referenceProviderAdapter';
-const base={role:'video' as const,protocol:'dashscope-happywan' as const,endpoint:'https://ws-offline-native.cn-beijing.maas.aliyuncs.com',model:'happywan-test',apiKey:'test-only'};
+const base={role:'video' as const,protocol:'dashscope-happywan' as const,endpoint:'https://ws-offline-native.cn-beijing.maas.aliyuncs.com',model:'happywan',apiKey:'test-only'};
 for(const durationSec of [-1,45]) test('原生整片关闭可见水印并保留时长、统一比例和所有素材 '+durationSec,async()=>{
  const calls:Record<string,unknown>[]=[];
  const provider=createReferenceProvider(base,async(_url,init)=>{calls.push(JSON.parse(String(init?.body)));return new Response(JSON.stringify({output:{task_id:'one-video'}}),{status:200});});

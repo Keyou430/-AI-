@@ -1,10 +1,12 @@
 import type { ReferenceCompletePlan, ReferenceProjectSettings, ReferenceProjectTask } from '../../src/types/referenceProject';
 
+import { getReferenceVideoCapabilities } from '../shared/referenceVideoCapabilities';
+import type { ReferenceAspectRatio, ReferenceResolution } from '../../src/types/referenceProject';
 import { validateNativeSubtitleKeywords } from './referenceNativeSubtitles';
 import { safeProviderFailure, providerFailureMessage, type ReferenceProviderFailure } from './referenceProviderFailure';
 type RecordValue = Record<string, unknown>;
 export interface CompleteAsset { id: string; path: string; sha256: string; mimeType: string; }
-export interface CompleteBindings { videoProtocol: string; videoProfileId?: string; frameProfileId?: string; }
+export interface CompleteBindings { videoProtocol: string; videoProfileId?: string; frameProfileId?: string; videoModel?: string; }
 export interface CompleteSegment { id: string; text: string; audioAssetId?: string; audioPath?: string; durationSec?: number; cloudShotId?: string; videoAssetId?: string; videoPath?: string; videoRequestKey?: string; }
 export interface PreparedCompletePlan extends ReferenceCompletePlan {
   referenceAudio?: CompleteAsset; prompt?: string;
@@ -32,14 +34,17 @@ export interface CompleteDependencies {
 }
 
 function problem(code: string, message: string): never { throw Object.assign(new Error(message), { code }); }
-export function validateCompleteSettings(value: unknown): ReferenceProjectSettings {
+export function validateCompleteSettings(value: unknown, nativeModel?: string): ReferenceProjectSettings {
   const v = value && typeof value === 'object' && !Array.isArray(value) ? value as RecordValue : {};
   const aspectRatio = v.aspectRatio ?? '9:16', resolution = v.resolution ?? '720P';
-  if (aspectRatio !== '9:16' && aspectRatio !== '16:9') problem('INVALID_PROJECT_SETTINGS', '整片比例仅支持竖屏9:16或横屏16:9');
-  if (resolution !== '480P' && resolution !== '720P') problem('INVALID_PROJECT_SETTINGS', '当前整片模型档位仅支持480P或720P，导出画布不代表原生1080P');
-  if (v.subtitles !== undefined && v.subtitles !== true) problem('INVALID_PROJECT_SETTINGS', '完整口播模式必须启用字幕');
-  const subtitleKeywords = validateNativeSubtitleKeywords(v.subtitleKeywords);
-  return { aspectRatio, resolution, subtitles: true, ...(subtitleKeywords !== undefined ? {subtitleKeywords} : {}) };
+  const native = nativeModel !== undefined;
+  const capabilities = native ? getReferenceVideoCapabilities(nativeModel, String(resolution)) : { aspectRatios: ['9:16', '16:9'], resolutions: ['480P', '720P'] };
+  if (!capabilities.aspectRatios.includes(aspectRatio as ReferenceAspectRatio) || !capabilities.resolutions.includes(resolution as ReferenceResolution)) problem('INVALID_PROJECT_SETTINGS', '当前模型不支持所选画幅或分辨率');
+  if (v.subtitles !== undefined && typeof v.subtitles !== 'boolean') problem('INVALID_PROJECT_SETTINGS', '字幕开关必须为布尔值');
+  if (!native && v.subtitles === false) problem('INVALID_PROJECT_SETTINGS', '旧版分段完整口播模式必须启用字幕');
+  const subtitles = v.subtitles !== false;
+  const subtitleKeywords = subtitles ? validateNativeSubtitleKeywords(v.subtitleKeywords) : undefined;
+  return { aspectRatio: aspectRatio as ReferenceAspectRatio, resolution: resolution as ReferenceResolution, subtitles, ...(subtitleKeywords !== undefined ? { subtitleKeywords } : {}) };
 }
 
 /** 短句也是字幕单位。时间戳只由合成音频实测得到，绝不按字数推算。 */

@@ -15,7 +15,6 @@ export function ReferenceProjectTimeline({task}:{task?:ReferenceProjectTask}) {
         <span className={'text-xs '+(active?'font-semibold':'text-muted-foreground')}>{label}</span><span className='sr-only'>{done?'已完成':active?'当前步骤':'待处理'}</span>
       </li>;
     })}</ol></div>
-    {task?.mode==='single-pass'&&<p className='mt-3 text-xs text-muted-foreground'>整片生成阶段会提示视频模型生成原生字幕；并非本地烧录，也不保证最终字幕效果。</p>}
     {task&&<p className='mt-3 text-xs text-muted-foreground'>模型档位 {task.settings.resolution} · {task.settings.aspectRatio} · 已使用 {task.paidOperations}/{task.maxPaidOperations} 次授权收费操作（不是费用金额）</p>}
     {task?.providerFailure&&<div className='mt-3 space-y-1 break-words rounded-md border p-3 text-xs'>
       <p>HTTP {task.providerFailure.httpStatus||'未知'} · {task.providerFailure.providerCode||'未返回业务码'}{task.providerFailure.parameter?' · 涉及参数 '+task.providerFailure.parameter:''}</p>

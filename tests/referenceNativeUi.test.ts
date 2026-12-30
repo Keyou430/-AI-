@@ -13,7 +13,7 @@ test('native subtitle UI explains model-rendered subtitles and shows actual plan
   assert.match(view, /promptPreview/);
   assert.match(view, /不保证|无法保证/);
   assert.match(view, /原生字幕/);
-  assert.match(view, /parseNativeSubtitleKeywords[\s\S]*keywords\.length > 12[\s\S]*throw new Error[\s\S]*Array\.from\(keyword\)\.length/);
+  assert.match(view, /parseNativeSubtitleKeywords[\s\S]*controls\.test\(keyword\)[\s\S]*budget > 25000/);
 });
 
 test('project header always offers acknowledged new task and history selection', async () => {
@@ -37,11 +37,11 @@ test('project switch invalidates late preview and status responses', async () =>
   assert.match(view, /setPreviewUrl\(''\)/);
 });
 
-test('timeline describes native subtitles without implying local burn-in', async () => {
+test('timeline keeps progress and errors without technical subtitle reminders', async () => {
   const timeline = await read('src/components/reference/ReferenceProjectTimeline.tsx');
-  assert.match(timeline, /原生字幕/);
-  assert.match(timeline, /模型.*字幕|字幕.*模型/);
-  assert.match(timeline, /并非本地烧录/);
+  assert.match(timeline, /整片任务进度/);
+  assert.ok(timeline.includes('task?.message'));
+  assert.doesNotMatch(timeline, /原生字幕|并非本地烧录/);
 });
 
 test('authorized UI files transpile without TypeScript syntax diagnostics', async () => {
@@ -89,8 +89,8 @@ test('native keyword textarea preserves raw separators until generation', async 
 
 test('native keyword validation runs inside the generation callback and reports errors through run', async () => {
   const view = await read('src/views/ReferenceVideoView.tsx');
-  assert.match(view, /function generateComplete\(\) \{ void run\('project\.start',async\(\)=>\{/);
-  assert.match(view, /const nativeSubtitleKeywords = parseNativeSubtitleKeywords\(subtitleKeywordsText\)/);
-  assert.match(view, /settings:\{\.\.\.settings,subtitleKeywords:nativeSubtitleKeywords\}/);
+  assert.match(view, /function generateComplete\(\)[\s\S]*void run\('project\.start',\s*async\s*\(\)\s*=>\s*\{/);
+  assert.match(view, /const nativeSubtitleKeywords = settings\.subtitles === false \? \[\] : parseNativeSubtitleKeywords\(subtitleKeywordsText\)/);
+  assert.match(view, /const finalSettings:[\s\S]*subtitleKeywords:\s*nativeSubtitleKeywords[\s\S]*settings:\s*finalSettings/);
   assert.match(view, /parseNativeSubtitleKeywords[\s\S]*throw new Error/);
 });

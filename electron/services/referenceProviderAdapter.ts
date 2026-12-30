@@ -1,11 +1,13 @@
 import net from 'node:net';
 import { AuthError } from './authError';
 import { providerFailureFromResponse, providerFailureMessage, type ReferenceProviderFailure } from './referenceProviderFailure';
-import { uploadReferenceS2VInputs, uploadReferenceVideos, validateReferenceVideoDataUrls } from './referenceVideoUpload';
+import { uploadNativeReferenceInputs, uploadReferenceS2VInputs, uploadReferenceVideos, validateReferenceVideoDataUrls } from './referenceVideoUpload';
 import type { ReferenceProvider, ReferenceVoiceEnrollmentInput, ReferenceVoiceSynthesisResult } from './referenceModelRuntime';
 import type { ReferenceProtocol, ResolvedReferenceModel } from './referenceProviderTypes';
+import { getReferenceVideoCapabilities } from '../shared/referenceVideoCapabilities';
 
 export type ReferenceProviderProfile = ResolvedReferenceModel;
+export type ReferenceSubmitShotInput = { imageUrl: string; audioUrl: string; resolution: '480P' | '720P' | '1080P' | '4K'; aspectRatio?: 'adaptive' | '21:9' | '16:9' | '4:3' | '1:1' | '3:4' | '9:16' | 'UHD' | 'DCI'; durationSec?: number; riskConfirmed?: boolean; nativeAudio?: boolean; referenceImageDataUrls?: string[]; referenceVideoDataUrls?: string[]; prompt?: string };
 type FetchLike = typeof fetch;
 
 const PROVIDER_RESPONSE_MESSAGES = {
@@ -35,6 +37,7 @@ export interface AdaptedReferenceProvider extends ReferenceProvider {
   readonly profileId?: string;
   readonly protocol: ReferenceProtocol;
   readonly endpointOrigin: string;
+  submitShot(input: ReferenceSubmitShotInput): Promise<{ taskId: string }>;
   queryVoiceDetails(providerId: string): Promise<{ status: 'OK' | 'DEPLOYING' | 'UNDEPLOYED'; targetModel: string }>;
   generateFrame?(input: { imageDataUrls: string[]; prompt: string; aspectRatio?: '9:16'|'16:9' }): Promise<string>;
 }
@@ -216,8 +219,9 @@ export async function synthesizeDashScopeVoice(endpoint: string, apiKey: string,
   return readVoiceStream(response);
 }
 
-export function validateNativeSingleVideoProfile(profile: {protocol: string; endpoint: string}): void {
+export function validateNativeSingleVideoProfile(profile: {protocol: string; endpoint: string; model?: string}): void {
   if(profile.protocol !== 'dashscope-happywan') throw new AuthError('SINGLE_VIDEO_PROTOCOL_REQUIRED','原生整片仅支持HappyWan，不会切换模型；本次未提交生成');
+  if (profile.model !== undefined && !['happywan', 'happywan-prime', 'happywan-prime-us'].includes(profile.model)) throw new AuthError('HAPPYWAN_MODEL_UNSUPPORTED', '原生整片仅支持 happywan、happywan-prime、happywan-prime-us；本次未提交生成');
   const message='HappyWan基础地址校验未通过：请使用真实业务空间与地域的专属Endpoint根地址或/api/v1；本次未提交生成，不会自动改写配置';
   let endpoint: URL;
   try { endpoint=new URL(profile.endpoint); }
@@ -325,12 +329,18 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
     return generateReferenceFrame({ imageDataUrls: input.imageDataUrls, prompt: input.prompt, ...(input.aspectRatio ? {aspectRatio:input.aspectRatio} : {}), apiKey: this.profile.apiKey, baseUrl: this.profile.endpoint, model: this.profile.model }, { fetch: this.fetchImpl });
   }
 
-  async submitShot(input: { imageUrl: string; audioUrl: string; resolution: '480P' | '720P'; aspectRatio?: '9:16' | '16:9'; durationSec?: number; riskConfirmed?: boolean; nativeAudio?: boolean; referenceImageDataUrls?: string[]; referenceVideoDataUrls?: string[]; prompt?: string }) {
+  async submitShot(input: ReferenceSubmitShotInput) {
     if(input.nativeAudio) {
       validateNativeSingleVideoProfile(this.profile);
-      if(!Number.isInteger(input.durationSec) || input.durationSec !== -1 && (input.durationSec! < 2 || input.durationSec! > 45)) throw new Error('整片时长必须为-1或2～45秒整数');
-      if(!input.prompt?.trim() || input.prompt.length > 25000) throw new Error('整片提示词无效');
-      if((input.referenceImageDataUrls?.length || 0) > 49) throw new Error('参考图总数超过50张');
+      if (!Number.isInteger(input.durationSec) || input.durationSec !== -1 && (input.durationSec! < 2 || input.durationSec! > 45)) throw new Error('整片时长必须为-1或2～45秒整数');
+      const capabilities = getReferenceVideoCapabilities(this.profile.model, input.resolution);
+      if (!capabilities.resolutions.includes(input.resolution) || input.aspectRatio !== undefined && !capabilities.aspectRatios.includes(input.aspectRatio)) throw new Error('当前原生模型不支持所选分辨率或画幅');
+      if (!input.prompt?.trim() || input.prompt.length > 25000) throw new Error('整片提示词无效');
+      if ((input.referenceImageDataUrls?.length || 0) > 49) throw new Error('参考图总数不能超过50张');
+    } else {
+      if (!['480P', '720P'].includes(input.resolution) || input.aspectRatio !== undefined && !['9:16', '16:9'].includes(input.aspectRatio) || input.durationSec === -1) {
+        throw new Error('当前协议不支持所选分辨率、画幅或智能时长参数，不会自动降档');
+      }
     }
     const referenceVideoDataUrls = validateReferenceVideoDataUrls(input.referenceVideoDataUrls);
     if (referenceVideoDataUrls.length && this.profile.protocol !== 'dashscope-happywan') throw Object.assign(new Error('当前视频协议尚未适配参考视频，请移除参考视频或明确选择已适配协议；不会自动忽略或更换供应商。'), {code:'REFERENCE_VIDEO_UNSUPPORTED'});
@@ -340,12 +350,14 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
     }
     if (this.profile.protocol === 'dashscope-happywan') {
       if (input.riskConfirmed !== true) throw new Error('reference-audio-risk-confirmation-required');
-      const videoUrls = await uploadReferenceVideos(referenceVideoDataUrls, () => this.request('/api/v1/uploads?action=getPolicy&model='+encodeURIComponent(this.profile.model)), this.fetchImpl);
+      const getPolicy = () => this.request('/api/v1/uploads?action=getPolicy&model='+encodeURIComponent(this.profile.model));
+      const nativeMedia = input.nativeAudio ? await uploadNativeReferenceInputs({ imageUrl: input.imageUrl, audioUrl: input.audioUrl, referenceImageDataUrls: input.referenceImageDataUrls }, getPolicy, this.fetchImpl) : undefined;
+      const videoUrls = await uploadReferenceVideos(referenceVideoDataUrls, getPolicy, this.fetchImpl);
       const response = await this.request('/api/v1/services/aigc/video-generation/video-synthesis', {
         model: this.profile.model,
-        input: { ...(input.prompt ? {prompt:input.prompt} : {}), media: [{ type: 'reference_image', url: input.imageUrl }, { type: 'reference_audio', url: input.audioUrl }, ...(input.nativeAudio ? input.referenceImageDataUrls || [] : []).map(url=>({type:'reference_image',url})), ...videoUrls.map(url => ({type:'reference_video',url}))] },
-        parameters: { reference_task_type: 'reference', audio: true, ...(input.nativeAudio ? {watermark:false} : {}), resolution: input.resolution, ...(input.aspectRatio ? {ratio:input.aspectRatio} : {}), ...(input.durationSec ? {duration:input.nativeAudio?input.durationSec:Math.max(2,Math.ceil(input.durationSec))} : {}) },
-      }, { 'X-DashScope-Async': 'enable', ...(videoUrls.length ? {'X-DashScope-OssResourceResolve':'enable'} : {}) });
+        input: { ...(input.prompt ? {prompt:input.prompt} : {}), media: [{ type: 'reference_image', url: nativeMedia?.imageUrl ?? input.imageUrl }, { type: 'reference_audio', url: nativeMedia?.audioUrl ?? input.audioUrl }, ...(nativeMedia?.referenceImageUrls ?? []).map(url=>({type:'reference_image',url})), ...videoUrls.map(url => ({type:'reference_video',url}))] },
+        parameters: { reference_task_type: 'reference', audio: true, ...(input.nativeAudio ? {watermark:false} : {}), resolution: input.resolution, ...(input.aspectRatio ? {ratio:input.aspectRatio} : {}), ...((input.nativeAudio ? input.durationSec !== undefined : Boolean(input.durationSec)) ? {duration:input.nativeAudio ? input.durationSec : Math.max(2,Math.ceil(input.durationSec!))} : {}) },
+      }, { 'X-DashScope-Async': 'enable', ...(videoUrls.length || nativeMedia?.ossResourceResolve ? {'X-DashScope-OssResourceResolve':'enable'} : {}) });
       return { taskId: text(outputOf(response).task_id, 'task-id') };
     }
     if (this.profile.protocol !== 'dashscope-wan-s2v') throw new Error('unsupported-provider-operation');

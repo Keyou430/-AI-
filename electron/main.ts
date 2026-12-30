@@ -361,7 +361,7 @@ handle('ref-video:action', async (event, req, operationId) => {
     const referenceRoot = path.join(storageLocation.get().directory, 'reference-video-v3');
     const runtime = createLocalReferenceRuntime({ dataDirectory: path.join(referenceRoot, 'model-runtime'), ownerId: actor.id,
       forbiddenOrigins: remote ? [remote.authority] : [], assertCurrent: check, signal: remote?.signal, ...logOptions });
-    const bridge = createReferenceDesktopBridge({root:referenceRoot, ...logOptions,
+    const bridge = createReferenceDesktopBridge({root:referenceRoot, defaultMaterialUse:true, ...logOptions,
       listHistory:async (owner, search) => (await sqliteService.listOwnedVideoHistory(owner, {search})).map(referenceHistoryItem),
       getHistory:async (owner, id) => { const row = await sqliteService.getOwnedVideoHistory(owner,id); return row ? referenceHistoryItem(row) : undefined; },
       cloud:async (owner, input) => {

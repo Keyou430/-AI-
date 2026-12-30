@@ -58,10 +58,10 @@ test('已提交任务的完整台词不可改，历史任务与原请求保持�
  assert.equal(f.calls.some(c=>c.op==='shot.submit'),false);
 });
 
-test('新完整台词编辑器直接可见，未保存时不能使用旧台词生成',async()=>{
+test('新完整台词编辑器直接可见，未保存修改在生成前自动保存',async()=>{
  const source=await fs.readFile(path.resolve('src/views/ReferenceVideoView.tsx'),'utf8');
- assert.ok(source.includes("aria-label='数字人完整台词'"));assert.ok(source.includes('value={dialogueDraft}'));assert.ok(source.includes('project.dialogue.update'));
- assert.ok(source.includes('dialogueDirty'));assert.ok(source.includes('请先保存修改后的台词'));
+ assert.ok(source.includes("aria-label='数字人完整台词'"));assert.match(source,/value=\{project && dialogueProjectId===project\.id \? dialogueDraft : pastedText\}/);assert.ok(source.includes('project.dialogue.update'));
+ assert.ok(source.includes('dialogueDirty'));const generation=source.slice(source.indexOf('function generateComplete()'));assert.ok(generation.indexOf('project.dialogue.update')<generation.indexOf('project.plan'));assert.ok(generation.includes('const saved = await callReferenceVideo'));
  assert.equal(source.includes('台词（{project.shots.length}段'),false);
 });
 

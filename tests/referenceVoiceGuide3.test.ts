@@ -17,7 +17,7 @@ async function render(overrides:Record<string,unknown>={}) {
 function button(html:string,label:string) {const item=html.split('</button>').map(value=>value.slice(value.lastIndexOf('<button'))).find(value=>value.startsWith('<button') && value.includes(label));assert.ok(item,'Missing button '+label);return item;}
 
 test('录样默认跟读参考文案，同时保留自由录制入口且不当作授权声明',async()=>{
-  const html=await render();assert.match(button(html,'跟读参考文案'),/aria-pressed="true"/);assert.match(button(html,'自由录制'),/aria-pressed="false"/);assert.ok(html.includes('大家好，今天我想和你分享一些实用的经验。'));assert.ok(html.includes('不是授权声明'));assert.ok(html.includes('不会替换最终视频脚本'));
+  const html=await render();assert.match(button(html,'跟读参考文案'),/aria-pressed="true"/);assert.match(button(html,'自由录制'),/aria-pressed="false"/);assert.ok(html.includes('大家好，今天我想和你分享一些实用的经验。'));const guide=html.split('data-recording-guide')[1]?.split('</div>')[0];assert.ok(guide);assert.doesNotMatch(guide,/同意|授权|肖像使用|音色使用/);assert.ok(guide.includes('参考朗读文案（不要求逐字匹配）'));
 });
 
 test('新录样必须先回听才能登记，没有录样或配置时登记不可用',async()=>{

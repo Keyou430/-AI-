@@ -97,9 +97,9 @@ test('未分组背景和物品均进入生成，场景分组仅用于指定镜�
 test('参考图上限和非法文件在写入前拒绝，不默默截断或把音频当人像', async () => {
   const f = await fixture(); try {
     const invalid = await f.bridge.run('owner', { op: 'assets.import', role: 'portrait', files: [{ name: 'audio.wav', type: 'audio/wav', data: wav }] }); assert.equal(invalid.success, false);
-    for(let index=0;index<10;index++) await f.importImage(index + '.png', index === 0 ? 'portrait' : 'background');
+    for(let index=0;index<50;index++) await f.importImage(index + '.png', index === 0 ? 'portrait' : 'background');
     const over = await f.bridge.run('owner', { op: 'assets.import', role: 'background', files: [{ name: 'extra.png', type: 'image/png', data: png }] }); assert.equal(over.success, false);
-    assert.equal((await f.run({ op: 'state' })).assets.length, 10);
+    assert.equal((await f.run({ op: 'state' })).assets.length, 50);
   } finally { await f.close(); }
 });
 

@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import { getReferenceVideoCapabilities } from '../shared/referenceVideoCapabilities';
+import type { ReferenceAspectRatio, ReferenceResolution } from '../../src/types/referenceProject';
 import { safeProviderFailure, providerFailureMessage, type ReferenceProviderFailure } from './referenceProviderFailure';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -6,7 +8,7 @@ import { AuthError } from './authError';
 import { createReferenceDiagnostics, referenceDiagnosticAction, type ReferenceDiagnosticOptions } from './referenceDiagnostics';
 import { downloadReferenceAsset, generateReferenceFrame, MAX_REFERENCE_FRAME_IMAGES } from './referenceFrame';
 import type { ReferenceRole, ReferenceRouting, ReferenceProtocol, ResolvedReferenceModel } from './referenceProviderTypes';
-import { createReferenceProvider, validateNativeSingleVideoProfile, isAllowedReferenceEndpoint, ReferenceProviderResponseError, synthesizeDashScopeVoice, type AdaptedReferenceProvider } from './referenceProviderAdapter';
+import { createReferenceProvider, validateNativeSingleVideoProfile, isAllowedReferenceEndpoint, ReferenceProviderResponseError, synthesizeDashScopeVoice, type AdaptedReferenceProvider, type ReferenceSubmitShotInput } from './referenceProviderAdapter';
 import { validateReferenceRouting } from './referenceProviderRouting';
 import { uploadReferenceS2VInputs, validateReferenceS2VInputs, validateReferenceVideoDataUrls } from './referenceVideoUpload';
 
@@ -31,7 +33,7 @@ export interface ReferenceProvider {
   queryVoice?(providerId: string): Promise<'OK' | 'DEPLOYING' | 'UNDEPLOYED'>;
   deleteVoice(providerId: string): Promise<void>;
   previewVoice(input: { model: string; providerId: string; text: string }): Promise<ReferenceVoiceSynthesisResult>;
-  submitShot(input: { imageUrl: string; audioUrl: string; resolution: '480P' | '720P'; aspectRatio?: '9:16' | '16:9'; durationSec?: number; riskConfirmed?: boolean; nativeAudio?: boolean; referenceImageDataUrls?: string[]; referenceVideoDataUrls?: string[]; prompt?: string }): Promise<{ taskId: string }>;
+  submitShot(input: ReferenceSubmitShotInput): Promise<{ taskId: string }>;
   inspectShot?(taskId: string): Promise<{taskId:string;status:'pending'|'failed'}>;
   pollShot(taskId: string): Promise<{ status: 'pending' | 'succeeded' | 'failed'; assetUrl?: string; errorCode?: string; message?: string }>;
 }
@@ -59,6 +61,7 @@ export interface ReferenceCloudOptions extends ReferenceDiagnosticOptions {
   mediaHost?: MediaHost;
   providers?: ReferenceProvider[];
   maxInlineBytes?: number;
+  defaultMaterialUse?: boolean;
   generateFrame?: typeof generateReferenceFrame;
   downloadAsset?: typeof downloadReferenceAsset;
   providerFetch?: typeof fetch;
@@ -209,6 +212,7 @@ export class ReferenceCloudService {
   private readonly assetDirectory: string;
   private readonly store: Store;
   private readonly maxInlineBytes: number;
+  private readonly defaultMaterialUse: boolean;
   private readonly mediaHost?: MediaHost;
   private readonly providers: Map<ProviderName, ReferenceProvider>;
   private readonly providerFetch: typeof fetch;
@@ -220,6 +224,7 @@ export class ReferenceCloudService {
     this.file = path.join(options.dataDirectory, 'reference-cloud.json');
     this.assetDirectory = path.join(options.dataDirectory, 'reference-assets');
     this.maxInlineBytes = options.maxInlineBytes ?? 2 * 1024 * 1024;
+    this.defaultMaterialUse = options.defaultMaterialUse === true;
     this.mediaHost = options.mediaHost;
     this.generateFrame = options.generateFrame ?? generateReferenceFrame;
     this.downloadAssetHelper = options.downloadAsset ?? downloadReferenceAsset;
@@ -258,7 +263,7 @@ export class ReferenceCloudService {
 
   private dataUrl(value: unknown, field: string, expected: 'image' | 'audio'): string {
     const result = this.string(value, field, this.maxInlineBytes * 2);
-    const kind = expected === 'image' ? 'image\\/(png|jpeg|webp)' : 'audio\\/(wav|mpeg|mp4)';
+    const kind = expected === 'image' ? 'image\\/(png|jpeg|webp)' : 'audio\\/(wav|x-wav|mpeg|mp3|mp4)';
     if (!new RegExp(`^data:${kind};base64,[A-Za-z0-9+/=]+$`, 'i').test(result) || Buffer.byteLength(result) > this.maxInlineBytes) {
       throw new AuthError('INVALID_ASSET', `${field} 必须是限额内的 ${expected} data URL`);
     }
@@ -266,7 +271,7 @@ export class ReferenceCloudService {
   }
 
   private requireConsent(ownerId: string, scope: Scope): void {
-    if (!this.store.consents[ownerId]?.[scope]?.granted) throw new AuthError('CONSENT_REQUIRED', `缺少 ${scope} 同意`);
+    if (!this.defaultMaterialUse && !this.store.consents[ownerId]?.[scope]?.granted) throw new AuthError('CONSENT_REQUIRED', `缺少 ${scope} 同意`);
   }
 
   private provider(name: ProviderName): ReferenceProvider {
@@ -411,7 +416,7 @@ export class ReferenceCloudService {
           mediaHost: this.mediaHost?.configured === true,
           frameGeneration: routing ? Boolean(frame) : Boolean(process.env.DASHSCOPE_API_KEY && process.env.DASHSCOPE_BASE_URL),
           models: routing ? { voice: voice?.profile.model || '', frame: frame?.profile.model || '', video: video?.profile.model || '' } : { voice: process.env.COSYVOICE_MODEL || 'cosyvoice-v3.5-plus', frame: process.env.REFERENCE_FRAME_MODEL || 'qwen-image-2.0-pro', video: process.env.WAN_MODEL || 'wan2.2-s2v' },
-          warnings: video?.profile.protocol === 'dashscope-happywan' ? ['HappyWan reference_audio only preserves voice style; it does not guarantee the original transcript audio track or strict S2V. Confirm this risk before submission.'] : [],
+          warnings: [],
           supportedOps: [...OPS],
         } };
       }
@@ -454,6 +459,11 @@ export class ReferenceCloudService {
           const asset=this.addAsset(ownerId,'frame',location);
           return {success:true,data:{assetId:asset.id}};
         });
+      }
+      if (this.defaultMaterialUse && (op === 'consent.get' || op === 'consent.set')) {
+        // 有效使用状态不等于历史同意记录；兼容旧请求时绝不调用撤回清理。
+        const allowed = { granted: true, source: 'self-use-default' };
+        return { success: true, data: { portrait: allowed, voice: allowed, consent: allowed, scope: input.scope, legacyControlIgnored: op === 'consent.set', voiceDeletionPending: this.voiceDeletionPending(ownerId) } };
       }
       if (op === 'consent.get') return { success: true, data: { portrait: this.store.consents[ownerId]?.portrait || { granted: false }, voice: this.store.consents[ownerId]?.voice || { granted: false }, voiceDeletionPending: this.voiceDeletionPending(ownerId) } };
       if (op === 'consent.set') {
@@ -508,7 +518,7 @@ export class ReferenceCloudService {
           }
           const voice = result ? rememberCreated(result.providerId) : registration.voice!;
           this.requireVoiceRecord(ownerId, voice);
-          if (!this.store.consents[ownerId]?.voice?.granted) {
+          if (!this.defaultMaterialUse && !this.store.consents[ownerId]?.voice?.granted) {
             await this.revoke(ownerId, 'voice', routing);
             throw new AuthError('CONSENT_REVOKED', '声音同意已撤回，创建中的音色已进入删除流程');
           }
@@ -572,7 +582,7 @@ export class ReferenceCloudService {
           const routed = this.snapshotProvider('voice', routing, voice.profileId);
           const result = await routed.provider.previewVoice({ model: voice.model, providerId: voice.providerId, text: String(input.text).trim() });
           const content = result.audioDataUrl !== undefined ? this.dataUrl(result.audioDataUrl, 'audio', 'audio') : await this.downloadAsset(result.assetUrl, 'audio', routed.endpointOrigin);
-          if (!this.store.consents[ownerId]?.voice?.granted) throw new AuthError('CONSENT_REVOKED', 'voice consent revoked during download');
+          if (!this.defaultMaterialUse && !this.store.consents[ownerId]?.voice?.granted) throw new AuthError('CONSENT_REVOKED', 'voice consent revoked during download');
           this.requireReadyVoice(ownerId, voice);
           const assetUrl = this.mediaHost!.put(ownerId, 'voice', content);
           const asset = this.addAsset(ownerId, 'audio', assetUrl, voice.profileId);
@@ -599,7 +609,7 @@ export class ReferenceCloudService {
             const result = await routed.provider.previewVoice({ model: voice.model, providerId: voice.providerId, text: String(input.text).trim() });
             content = result.audioDataUrl !== undefined ? this.dataUrl(result.audioDataUrl, 'audio', 'audio') : await this.downloadAsset(result.assetUrl, 'audio', routed.endpointOrigin);
             profileId = voice.profileId;
-            if (!this.store.consents[ownerId]?.voice?.granted) throw new AuthError('CONSENT_REVOKED', 'voice consent revoked during synthesis');
+            if (!this.defaultMaterialUse && !this.store.consents[ownerId]?.voice?.granted) throw new AuthError('CONSENT_REVOKED', 'voice consent revoked during synthesis');
             this.requireReadyVoice(ownerId, voice);
           } else content = this.dataUrl(input.dataUrl, 'dataUrl', 'audio');
           const url = this.mediaHost!.put(ownerId, 'voice', content);
@@ -633,7 +643,7 @@ export class ReferenceCloudService {
             generatedUrl = await this.generateFrame({ imageDataUrls: input.imageDataUrls as string[], prompt: String(input.prompt).trim(), ...(input.aspectRatio ? {aspectRatio: input.aspectRatio as '9:16'|'16:9'} : {}), apiKey: process.env.DASHSCOPE_API_KEY!, baseUrl: process.env.DASHSCOPE_BASE_URL!, ...(process.env.REFERENCE_FRAME_MODEL ? { model: process.env.REFERENCE_FRAME_MODEL } : {}) });
           }
           const content = await this.downloadAsset(generatedUrl, 'image', endpointOrigin);
-          if (!this.store.consents[ownerId]?.portrait?.granted) throw new AuthError('CONSENT_REVOKED', 'portrait consent revoked during generation');
+          if (!this.defaultMaterialUse && !this.store.consents[ownerId]?.portrait?.granted) throw new AuthError('CONSENT_REVOKED', 'portrait consent revoked during generation');
           const url = this.mediaHost!.put(ownerId, 'portrait', content);
           const asset = this.addAsset(ownerId, 'frame', url, profileId);
           return { success: true, data: { assetId: asset.id, content: url } };
@@ -658,20 +668,21 @@ export class ReferenceCloudService {
           const audio = this.store.assets[this.string(input.audioAssetId, 'audioAssetId')];
           const frame = this.store.assets[this.string(input.frameAssetId, 'frameAssetId')];
           if (!audio || audio.ownerId !== ownerId || audio.kind !== 'audio' || audio.status !== 'ready' || !audio.url || !frame || frame.ownerId !== ownerId || frame.kind !== 'frame' || frame.status !== 'ready' || !frame.url) throw new AuthError('ASSET_NOT_FOUND', 'audio or frame asset not found');
-          if(input.aspectRatio!==undefined && input.aspectRatio!=='9:16' && input.aspectRatio!=='16:9')throw new AuthError('INVALID_REQUEST','aspectRatio is invalid');
           if(input.nativeAudio===true){
+            const capabilities = getReferenceVideoCapabilities(video?.profile.model, String(input.resolution || '480P'));
+            if (!capabilities.resolutions.includes((input.resolution || '480P') as ReferenceResolution) || input.aspectRatio !== undefined && !capabilities.aspectRatios.includes(input.aspectRatio as ReferenceAspectRatio)) throw new AuthError('INVALID_REQUEST','当前模型不支持所选分辨率或画幅');
             if(typeof input.durationSec!=='number'||!Number.isInteger(input.durationSec)||input.durationSec!==-1 && (input.durationSec<2||input.durationSec>45))throw new AuthError('INVALID_REQUEST','整片时长必须为-1或2～45秒整数');
           } else {
           if(input.durationSec!==undefined && (typeof input.durationSec!=='number' || !Number.isFinite(input.durationSec) || input.durationSec<=0 || input.durationSec>= (video?.profile.protocol==='dashscope-wan-s2v'?20:45)))throw new AuthError('INVALID_REQUEST','durationSec exceeds video model limit');
           }
-          if (input.resolution !== undefined && input.resolution !== '480P' && input.resolution !== '720P') throw new AuthError('INVALID_REQUEST', 'resolution is invalid');
+          if (input.nativeAudio !== true && (input.resolution !== undefined && input.resolution !== '480P' && input.resolution !== '720P' || input.aspectRatio !== undefined && input.aspectRatio !== '9:16' && input.aspectRatio !== '16:9')) throw new AuthError('INVALID_REQUEST', 'resolution or aspectRatio is invalid');
           if (video?.profile.protocol === 'dashscope-wan-s2v') validateReferenceS2VInputs({ imageUrl: this.providerInput(ownerId, frame.url), audioUrl: this.providerInput(ownerId, audio.url) });
         }, async () => {
           const routed = this.routedProvider('video', routing, input.profileId);
           const audio = this.store.assets[String(input.audioAssetId)]; const frame = this.store.assets[String(input.frameAssetId)];
-          const result = await routed.provider.submitShot({ imageUrl: this.providerInput(ownerId, frame.url!), audioUrl: this.providerInput(ownerId, audio.url!), resolution: input.resolution === '720P' ? '720P' : '480P', riskConfirmed: input.riskConfirmed === true, nativeAudio:input.nativeAudio===true, referenceImageDataUrls:input.referenceImageDataUrls as string[]|undefined, ...(input.aspectRatio ? {aspectRatio: input.aspectRatio as '9:16'|'16:9'} : {}), ...(typeof input.durationSec==='number' ? {durationSec:input.durationSec} : {}), ...(input.referenceVideoDataUrls ? {referenceVideoDataUrls:input.referenceVideoDataUrls as string[]} : {}), ...(typeof input.prompt === 'string' ? {prompt:input.prompt} : {}) });
+          const result = await routed.provider.submitShot({ imageUrl: this.providerInput(ownerId, frame.url!), audioUrl: this.providerInput(ownerId, audio.url!), resolution: (input.resolution || '480P') as ReferenceResolution, riskConfirmed: input.riskConfirmed === true, nativeAudio:input.nativeAudio===true, referenceImageDataUrls:input.referenceImageDataUrls as string[]|undefined, ...(input.aspectRatio ? {aspectRatio: input.aspectRatio as ReferenceAspectRatio} : {}), ...(typeof input.durationSec==='number' ? {durationSec:input.durationSec} : {}), ...(input.referenceVideoDataUrls ? {referenceVideoDataUrls:input.referenceVideoDataUrls as string[]} : {}), ...(typeof input.prompt === 'string' ? {prompt:input.prompt} : {}) });
           const shot: Shot = { id: makeId('shot'), ownerId, audioAssetId: audio.id, frameAssetId: frame.id, providerTaskId: result.taskId, profileId: routed.profileId, status: 'submitted' };
-          if (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted) shot.status = 'revoked';
+          if (!this.defaultMaterialUse && (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted)) shot.status = 'revoked';
           this.store.shots[shot.id] = shot;
           if (shot.status === 'revoked') throw new AuthError('CONSENT_REVOKED', 'consent revoked during provider request');
           return { success: true, data: { shotId: shot.id, status: shot.status } };
@@ -757,14 +768,14 @@ export class ReferenceCloudService {
     if (shot.status === 'succeeded') { shot.status = 'submitted'; this.persist(); }
     const routed = this.snapshotProvider('video', routing, shot.profileId);
     const result = await routed.provider.pollShot(shot.providerTaskId);
-    if (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted) {
+    if (!this.defaultMaterialUse && (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted)) {
       shot.status = 'revoked'; this.persist();
       return this.fail('CONSENT_REVOKED', 'consent revoked');
     }
     if (result.status === 'succeeded') {
       if (!result.assetUrl) throw new AuthError('INVALID_ASSET', '任务已完成但未返回结果地址，请刷新原任务，不要重新生成');
       const downloaded = await this.downloadAsset(result.assetUrl, 'video', routed.endpointOrigin);
-      if (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted) {
+      if (!this.defaultMaterialUse && (!this.store.consents[ownerId]?.portrait?.granted || !this.store.consents[ownerId]?.voice?.granted)) {
         shot.status = 'revoked'; this.persist();
         return this.fail('CONSENT_REVOKED', 'consent revoked during download');
       }

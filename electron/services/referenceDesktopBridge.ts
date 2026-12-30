@@ -10,6 +10,7 @@ import path from 'node:path';
 import { validateReferenceVideoBatch, validateVoiceRange, type ReferenceMediaImportDriver, type ReferenceImportKind } from './referenceMediaImport';
 import { createReferenceDiagnostics, referenceDiagnosticAction, type ReferenceDiagnosticOptions } from './referenceDiagnostics';
 
+import { REFERENCE_IMAGE_MAX_COUNT, REFERENCE_IMAGE_MAX_BYTES, REFERENCE_AUDIO_MAX_BYTES, REFERENCE_AUDIO_MIME_TYPES } from '../shared/referenceVideoCapabilities';
 type JsonRecord = Record<string, unknown>;
 export type ReferenceVideoOp = 'state' | 'consent' | 'assets.import' | 'assets.media.import' | 'assets.voice.extract' | 'assets.record' | 'voice.enroll' | 'voice.status' | 'voice.binding' | 'voice.recover' | 'voice.preview' | 'history.list' | 'project.create' | 'project.dialogue.update' | 'project.new' | 'project.list' | 'project.select' | 'shot.update' | 'shot.audio' | 'shot.frame' | 'shot.confirm' | 'shot.submit' | 'shot.poll' | 'shot.adopt' | 'project.export' | 'asset.preview' | 'assets.remove' | 'shot.download' | 'project.preview' | 'project.status' | 'project.plan' | 'project.start' | 'project.advance' | 'project.pause' | 'project.resume' | 'project.recover';
 export interface ReferenceVideoRequest { op: ReferenceVideoOp; [key: string]: unknown; }
@@ -27,6 +28,8 @@ interface OwnerStore { activeProjectId?: string | null; consent: ReferenceVideoC
 
 export interface ReferenceDesktopBridgeDeps extends ReferenceDiagnosticOptions {
   root: string;
+  /** 当前桌面自用流程的有效使用权限，不改写历史点击/撤回记录。 */
+  defaultMaterialUse?: boolean;
   listHistory(ownerId: string, search?: string): Promise<HistoryItem[]>;
   getHistory(ownerId: string, id: string): Promise<HistoryItem | undefined>;
   exportVideo(shots: Array<{ type: 'talk'; videoPath?: string; audioPath?: string } | { type: 'scene'; imagePath: string; durationSec: number }>, outputPath: string, options?: ReferenceRenderOptions): Promise<{ outputPath?: string; path?: string } | string>;
@@ -41,7 +44,7 @@ export interface ReferenceDesktopBridgeDeps extends ReferenceDiagnosticOptions {
   id?: () => string;
 }
 
-const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+const MAX_IMAGE_BYTES = REFERENCE_IMAGE_MAX_BYTES;
 const MAX_AUDIO_BYTES = 50 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const VIDEO_TYPES = new Set(['video/mp4', 'video/webm']);
@@ -169,9 +172,9 @@ export class ReferenceDesktopBridge {
       catch (cause) { serviceError = cause instanceof Error ? cause.message.slice(0, 300) : '无法检查本地视频运行器，请检查客户端与模型配置。'; }
     }
     // 握手失败不猜测模型缺项，也不继续向同一失效入口重复请求。
-    const remote = capabilities ? await this.cloudAction(ownerId, { op: 'consent.get' }, false).catch(() => undefined) : undefined;
+    const remote = capabilities && !this.deps.defaultMaterialUse ? await this.cloudAction(ownerId, { op: 'consent.get' }, false).catch(() => undefined) : undefined;
     const consent = this.consentView(store, remote);
-    if (consent.likeness !== store.consent.likeness || consent.voice !== store.consent.voice) {
+    if (!this.deps.defaultMaterialUse && (consent.likeness !== store.consent.likeness || consent.voice !== store.consent.voice)) {
       store.consent = { ...consent, updatedAt: this.now() };
       await this.save(ownerId, store);
     }
@@ -190,9 +193,10 @@ export class ReferenceDesktopBridge {
       else if(capabilities.singleVideoReady!==true)configurationIssues.push('当前运行器尚未通过整片接口配置校验，请刷新或升级客户端；未提交生成。');
     }
     const configured = !serviceError && (this.deps.providerConfigured ? await this.deps.providerConfigured() : Boolean(capabilities && configurationIssues.length === 0));
-    return { ...this.projectSelectionState(store), configured, completeConfigured: !serviceError && (singlePass?capabilities?.singleVideoWorkflowVersion===1 && capabilities?.singleVideoReady===true && capabilities?.videoProtocol==='dashscope-happywan':capabilities?.completeWorkflowVersion===1 && Boolean((capabilities?.providers as JsonRecord|undefined)?.cosyvoice)) && Boolean((capabilities?.providers as JsonRecord|undefined)?.wan && capabilities?.mediaHost), serviceError, configurationIssues, videoRiskRequired: capabilities?.videoRiskRequired === true, referenceVideoSupported: capabilities?.referenceVideoSupported === true, models: capabilities?.models, warnings: capabilities?.warnings, voiceDeletionPending: remote?.voiceDeletionPending === true, consent: store.consent, assets: store.assets.map(item => this.assetView(ownerId, item)), voice: store.voiceId ? { voiceId: store.voiceId, status: store.voiceStatus || 'pending', enrolled: store.voiceStatus === 'ready' } : null, project: this.projectView(this.currentProject(store)) };
+    return { ...this.projectSelectionState(store), configured, completeConfigured: !serviceError && (singlePass?capabilities?.singleVideoWorkflowVersion===1 && capabilities?.singleVideoReady===true && capabilities?.videoProtocol==='dashscope-happywan':capabilities?.completeWorkflowVersion===1 && Boolean((capabilities?.providers as JsonRecord|undefined)?.cosyvoice)) && Boolean((capabilities?.providers as JsonRecord|undefined)?.wan && capabilities?.mediaHost), serviceError, configurationIssues, videoRiskRequired: capabilities?.videoRiskRequired === true, referenceVideoSupported: capabilities?.referenceVideoSupported === true, models: capabilities?.models, warnings: capabilities?.warnings, voiceDeletionPending: remote?.voiceDeletionPending === true, consent, assets: store.assets.map(item => this.assetView(ownerId, item)), voice: store.voiceId ? { voiceId: store.voiceId, status: store.voiceStatus || 'pending', enrolled: store.voiceStatus === 'ready' } : null, project: this.projectView(this.currentProject(store)) };
   }
   private consentView(store: OwnerStore, remote?: JsonRecord): ReferenceVideoConsent {
+    if (this.deps.defaultMaterialUse) return { likeness: true, voice: true, updatedAt: store.consent.updatedAt };
     const portrait = record(remote?.portrait || {}, 'portrait');
     const voice = record(remote?.voice || {}, 'voice');
     // 本地运行器明确撤回优先；页面侧撤回须显式重新同意，不能被尚未同步的旧状态覆盖。
@@ -201,6 +205,8 @@ export class ReferenceDesktopBridge {
   }
   private async consent(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> {
     const store = await this.load(ownerId);
+    // 旧页面请求不应再触发删除素材、修改历史镜头或云端音色删除。
+    if (this.deps.defaultMaterialUse) return { consent: this.consentView(store), legacyControlIgnored: true };
     const kind = request.kind;
     if (kind !== 'likeness' && kind !== 'voice') fail('同意类型无效');
     const scope = kind === 'likeness' ? 'portrait' : 'voice';
@@ -257,8 +263,7 @@ export class ReferenceDesktopBridge {
     const files = asArray(request.files);
     if (!files.length) fail('请选择参考图片');
     const references = store.assets.filter(item => IMAGE_TYPES.has(item.type) && (item.role === 'portrait' || item.role === 'background'));
-    if (references.length + files.length > 10) fail('人像与其他参考图合计最多 10 张，请先移除不用的图片');
-    let bytesTotal = references.reduce((total, item) => total + (item.size || 0), 0);
+    if (references.length + files.length > REFERENCE_IMAGE_MAX_COUNT) fail('人像与其他参考图合计最多 50 张，请先移除不用的图片');
     // 整批先校验再落盘，避免一个非法文件导致只导入一半。
     const pending = files.map(item => {
       const file = record(item, 'file'); const type = text(file.type, 'file.type');
@@ -266,13 +271,11 @@ export class ReferenceDesktopBridge {
       if (role !== 'portrait' && role !== 'background') fail('参考图必须来自人像区或其他参考图区');
       if (!IMAGE_TYPES.has(type)) fail('参考图区仅支持 PNG、JPEG、WebP 图片');
       const bytes = decodeBase64(file.data);
-      if (bytes.length > 10 * 1024 * 1024) fail('单张参考图不能超过 10 MB');
-      bytesTotal += bytes.length;
+      if (bytes.length > REFERENCE_IMAGE_MAX_BYTES) fail('单张参考图不能超过 30 MB');
       const sceneGroup = typeof file.sceneGroup === 'string' ? file.sceneGroup.trim() : typeof request.sceneGroup === 'string' ? request.sceneGroup.trim() : '';
       if (sceneGroup.length > 100) fail('场景组名称过长');
       return { name: String(file.name || 'reference'), type, bytes, role, sceneGroup: sceneGroup || undefined, isPrimary: role === 'portrait' && file.isPrimary === true };
     });
-    if (bytesTotal > 20 * 1024 * 1024) fail('参考图总大小不能超过 20 MB（含人像与其他参考图）');
     const saved: ReferenceVideoAsset[] = [];
     for (const file of pending) saved.push(this.assetView(ownerId, await this.persistBytes(ownerId, store, file.name, file.type, file.bytes, file.sceneGroup, { role: file.role, sceneGroup: file.sceneGroup, isPrimary: file.isPrimary })));
     for (const project of store.projects) for (const shot of project.shots) this.invalidateShot(shot, 'frame');
@@ -299,7 +302,8 @@ export class ReferenceDesktopBridge {
         const info = await this.deps.media.prepare(source,target,kind); await this.deps.assertCurrent?.();
         const bytes = await fs.readFile(target);
         if (!bytes.length || bytes.length > 200*1024*1024) throw Object.assign(new Error('本地媒体超过 200 MB。'), {code:'MEDIA_FILE_INVALID'});
-        staged.push({id, name:path.basename(source), ...info, size:bytes.length, role:kind, status:'local', relativePath, bytesSha256:createHash('sha256').update(bytes).digest('hex')});
+        const directAudio = this.deps.defaultMaterialUse === true && kind === 'voiceSource' && (REFERENCE_AUDIO_MIME_TYPES as readonly string[]).includes(info.type) && info.durationMs >= 2000 && info.durationMs <= 45000 && bytes.length <= REFERENCE_AUDIO_MAX_BYTES;
+        staged.push({id, name:path.basename(source), ...info, size:bytes.length, role:directAudio ? 'recording' : kind, status:'local', relativePath, bytesSha256:createHash('sha256').update(bytes).digest('hex')});
         if (kind === 'referenceVideo') validateReferenceVideoBatch([...existing,...staged]);
       }
       store.assets.push(...staged);
@@ -318,13 +322,13 @@ export class ReferenceDesktopBridge {
     const store = await this.load(ownerId); this.assertReferencesEditable(store);
     const source = store.assets.find(item => item.id === request.assetId && item.role === 'voiceSource' && item.status !== 'failed');
     if (!source) throw Object.assign(new Error('声音源不存在或不属于当前账号。'),{code:'ASSET_NOT_FOUND'});
-    const range = validateVoiceRange(source.durationMs || 0,request.startMs,request.endMs);
+    const range = validateVoiceRange(source.durationMs || 0,request.startMs,request.endMs,this.deps.defaultMaterialUse === true);
     if (!this.deps.media) throw Object.assign(new Error('本地音轨提取工具尚未就绪。'),{code:'MEDIA_IMPORT_UNAVAILABLE'});
     const sourcePath = path.resolve(this.ownerDirectory(ownerId),source.relativePath);
     if (!isInside(this.ownerDirectory(ownerId),sourcePath)) fail('声音源位置无效');
     const id = this.id(), relativePath = path.join('assets',id+'.wav'), target = path.join(this.ownerDirectory(ownerId),relativePath);
     try {
-      const info = await this.deps.media.extractVoice(sourcePath,target,range.startMs,range.endMs); await this.deps.assertCurrent?.();
+      const info = await this.deps.media.extractVoice(sourcePath,target,range.startMs,range.endMs,this.deps.defaultMaterialUse === true); await this.deps.assertCurrent?.();
       const bytes = await fs.readFile(target);
       if (bytes.length > 2*1024*1024 || info.type !== 'audio/wav') fail('提取结果不是受控 WAV 录样');
       const asset: StoredAsset = {id,name:'导入声音录样.wav',...info,size:bytes.length,role:'recording',isPrimary:true,status:'local',relativePath,bytesSha256:createHash('sha256').update(bytes).digest('hex')};
@@ -377,12 +381,12 @@ export class ReferenceDesktopBridge {
   }
   private async voiceBinding(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> {
     const store = await this.load(ownerId);
-    if (!store.consent.voice) throw Object.assign(new Error('请先同意本人音色使用'), { code: 'CONSENT_REQUIRED' });
+    if (!this.consentView(store).voice) throw Object.assign(new Error('请先同意本人音色使用'), { code: 'CONSENT_REQUIRED' });
     const voiceId = text(store.voiceId, 'voiceId');
     if (request.op === 'voice.recover' && request.voiceId !== voiceId) throw Object.assign(new Error('当前音色已变更，请重新检查并确认'), { code: 'VOICE_STATE_CHANGED' });
     const remote = await this.cloudAction(ownerId, { op: request.op, voiceId, ...(request.op === 'voice.recover' ? { confirmed: request.confirmed, previousProfileId: request.previousProfileId, candidateProfileId: request.candidateProfileId } : {}) }, false);
     await this.deps.assertCurrent?.();
-    if (!store.consent.voice || store.voiceId !== voiceId) throw Object.assign(new Error('音色或用途同意已变更，请刷新页面'), { code: 'VOICE_STATE_CHANGED' });
+    if (!this.consentView(store).voice || store.voiceId !== voiceId) throw Object.assign(new Error('音色或用途同意已变更，请刷新页面'), { code: 'VOICE_STATE_CHANGED' });
     if (request.op === 'voice.binding') return remote;
     if (remote.voiceId !== voiceId || !['pending', 'ready', 'failed'].includes(String(remote.status))) throw Object.assign(new Error('音色恢复返回无效状态'), { code: 'VOICE_STATUS_UNKNOWN' });
     store.voiceStatus = remote.status as OwnerStore['voiceStatus'];
@@ -391,11 +395,11 @@ export class ReferenceDesktopBridge {
   }
   private async voiceStatus(ownerId: string): Promise<JsonRecord> {
     const store = await this.load(ownerId);
-    if (!store.consent.voice) throw Object.assign(new Error('请先同意本人音色使用'), { code: 'CONSENT_REQUIRED' });
+    if (!this.consentView(store).voice) throw Object.assign(new Error('请先同意本人音色使用'), { code: 'CONSENT_REQUIRED' });
     const voiceId = text(store.voiceId, 'voiceId');
     const remote = await this.cloudAction(ownerId, { op: 'voice.status', voiceId }, false);
     await this.deps.assertCurrent?.();
-    if (!store.consent.voice || store.voiceId !== voiceId) throw Object.assign(new Error('音色或用途同意已变更，请刷新页面'), { code: 'VOICE_STATE_CHANGED' });
+    if (!this.consentView(store).voice || store.voiceId !== voiceId) throw Object.assign(new Error('音色或用途同意已变更，请刷新页面'), { code: 'VOICE_STATE_CHANGED' });
     if (remote.status !== 'pending' && remote.status !== 'ready' && remote.status !== 'failed') throw Object.assign(new Error('音色状态查询返回无效状态'), { code: 'VOICE_STATUS_UNKNOWN' });
     store.voiceStatus = remote.status; await this.save(ownerId, store);
     return { voice: { voiceId, status: store.voiceStatus } };
@@ -425,7 +429,7 @@ export class ReferenceDesktopBridge {
     if(project.complete && Object.values(project.complete.requests).some(r=>!r.response))fail('当前项目存在结果未确认的收费请求，请先核查并恢复原任务，不能绕过未知状态重新规划');
     if(request.mode==='single-pass' && project.complete) throw Object.assign(new Error('本项目已有生成任务，请新建任务后制作；原视频和费用记录不会覆盖'), {code:'PROJECT_ALREADY_STARTED'});
     this.assertReferencesEditable(store);
-    if(!store.consent.likeness||!store.consent.voice)fail('请先完成肖像和声音授权');
+    if(!this.consentView(store).likeness||!this.consentView(store).voice)fail('请先完成肖像和声音授权');
     if(request.mode==='single-pass'){
       const capabilities=await this.cloudAction(ownerId,{op:'capabilities',mode:'single-pass'},false);
       if(capabilities.singleVideoWorkflowVersion!==1 || !(capabilities.providers as JsonRecord)?.wan || !capabilities.mediaHost)fail('当前运行器未就绪，或视频配置不可用；未提交收费请求');
@@ -434,15 +438,15 @@ export class ReferenceDesktopBridge {
       const backgrounds=store.assets.filter(a=>a.role==='background'&&a.status!=='failed');
       const references=store.assets.filter(a=>a.role==='referenceVideo'&&a.status!=='failed');validateReferenceVideoBatch(references);
       const recording=store.assets.find(a=>a.id===request.referenceAudioId && a.role==='recording' && a.status!=='failed');
-      if(!recording || !['audio/wav','audio/x-wav'].includes(recording.type))fail('请选择已转换WAV的本地参考声音，无需重新登记TTS音色');
+      if(!recording || !(REFERENCE_AUDIO_MIME_TYPES as readonly string[]).includes(recording.type))fail('请选择本地MP3或WAV参考声音，无需登记TTS音色');
       if(portraits.length+backgrounds.length>50)fail('整片参考图最多50张');
       const plan=createSingleVideoPlan({id:this.id(),sourceShots:typeof project.dialogueText==='string'?[{text:project.dialogueText}]:project.shots.map(s=>({text:s.audioText||s.dialogue||''})),settings:request.settings,
-        bindings:{videoProtocol:String(capabilities.videoProtocol||''),videoProfileId:typeof profiles?.video==='string'?profiles.video:undefined},
+        bindings:{videoProtocol:String(capabilities.videoProtocol||''),videoProfileId:typeof profiles?.video==='string'?profiles.video:undefined,videoModel:typeof (capabilities.models as JsonRecord|undefined)?.video==='string'?String((capabilities.models as JsonRecord).video):''},
         portraits:portraits.map(a=>this.completeAsset(ownerId,a)),backgrounds:backgrounds.map(a=>this.completeAsset(ownerId,a)),referenceVideos:references.map(a=>this.completeAsset(ownerId,a)),referenceAudio:this.completeAsset(ownerId,recording)});
       await this.cloudAction(ownerId,{op:'workflow.check',mode:'single-pass',videoProfileId:plan.bindings.videoProfileId},false);
       for(const asset of [...plan.portraits,...plan.backgrounds,...plan.referenceVideos,plan.referenceAudio!])await this.completeAssetData(ownerId,asset);
       const duration=await (this.deps.completeMedia?.measureAudio||probeReferenceAudioDuration)(plan.referenceAudio!.path);
-      if(!Number.isFinite(duration)||duration<2||duration>45 || (recording.size||0)>15*1024*1024)fail('原生参考声音必须为2～45秒、15MB以内的WAV，请重新选择片段');
+      if(!Number.isFinite(duration)||duration<2||duration>45 || (recording.size||0)>REFERENCE_AUDIO_MAX_BYTES)fail('原生参考声音必须为2～45秒、15MB以内的MP3或WAV，请重新选择片段');
       project.planned=plan;project.planFingerprint=this.completeSourceFingerprint(store,project,true);await this.save(ownerId,store);
       return {plan:this.publicCompletePlan(plan),project:this.projectView(project)};
     }
@@ -495,12 +499,12 @@ export class ReferenceDesktopBridge {
       if(request.op==='project.recover')fail('单次整片仅核查原请求，不支持按镜补做或扩大收费授权');
       const checkInputs=async()=>{
         await this.deps.assertCurrent?.();
-        if(!store.consent.likeness||!store.consent.voice)fail('肖像或声音授权已撤回');
+        if(!this.consentView(store).likeness||!this.consentView(store).voice)fail('肖像或声音授权已撤回');
         if(task.sourceFingerprint!==this.completeSourceFingerprint(store,project,true))fail('原台词或参考素材已改变，请恢复原输入；不会换输入重发');
         await this.cloudAction(ownerId,{op:'workflow.check',mode:'single-pass',videoProfileId:task.plan.bindings.videoProfileId},false);
         for(const asset of [...task.plan.portraits,...task.plan.backgrounds,...task.plan.referenceVideos,task.plan.referenceAudio!])await this.completeAssetData(ownerId,asset);
       };
-      await advanceSingleVideoWork(task,{save:()=>this.save(ownerId,store),assertCurrent:async()=>{await this.deps.assertCurrent?.();if(!store.consent.likeness||!store.consent.voice)fail('本人使用授权已撤回');},
+      await advanceSingleVideoWork(task,{save:()=>this.save(ownerId,store),assertCurrent:async()=>{await this.deps.assertCurrent?.();if(!this.consentView(store).likeness||!this.consentView(store).voice)fail('本人使用授权已撤回');},
         checkInputs,beforePaid:checkInputs,readAsset:asset=>this.completeAssetData(ownerId,asset),cloud:request=>this.cloudAction(ownerId,{...request,mode:'single-pass'},request.op==='shot.submit'),
         materialize:async(assetId)=>{const remote=await this.cloudAction(ownerId,{op:'asset.get',assetId,mode:'single-pass'},false);const material=await this.materializeCloudAsset(ownerId,store,remote.content,'video/mp4');const saved=store.assets.find(a=>a.id===material.id);if(saved)delete saved.previewUrl;return {path:material.path,assetId:material.id};},
         finalize:async raw=>{await this.completeArtifact(ownerId,raw,'原视频');return {outputPath:raw,warning:'保留模型原生音轨；画面字幕与口播请人工核对。无真实时间戳，未伪造SRT。'};}});
@@ -510,7 +514,7 @@ export class ReferenceDesktopBridge {
     const media=this.deps.completeMedia;
     const dependencies:CompleteDependencies={
       save:()=>this.save(ownerId,store),
-      assertCurrent:async()=>{await this.deps.assertCurrent?.();if(!store.consent.likeness||!store.consent.voice)fail('肖像或音色授权已撤回，整片任务停止');},
+      assertCurrent:async()=>{await this.deps.assertCurrent?.();if(!this.consentView(store).likeness||!this.consentView(store).voice)fail('肖像或音色授权已撤回，整片任务停止');},
       beforePaid:async()=>{
         if(store.voiceId!==task.plan.voiceId || task.sourceFingerprint && task.sourceFingerprint!==this.completeSourceFingerprint(store,project))fail('开始时的台词、音色或参考素材已改变；不会自动改绑或使用旧授权提交新输入，请恢复原输入或重新规划');
         await this.cloudAction(ownerId,{op:'workflow.check',voiceId:task.plan.voiceId,videoProfileId:task.plan.bindings.videoProfileId,frameProfileId:task.plan.bindings.frameProfileId,frameRequired:task.plan.frameMode==='generated'},false);
@@ -531,7 +535,7 @@ export class ReferenceDesktopBridge {
         try{const st=await fs.lstat(master);if(!st.isFile()||st.isSymbolicLink()||!st.size)throw Error('invalid master');}
         catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;let source=work.plan.portraits[0].path;
           if(generatedAssetId)source=(await dependencies.materialize(generatedAssetId,'frame')).path;else await this.completeAssetData(ownerId,work.plan.portraits[0]);
-          await (media?.prepareFrame||prepareReferenceMasterFrame)(source,master,work.settings.aspectRatio);}
+          await (media?.prepareFrame||prepareReferenceMasterFrame)(source,master,work.settings.aspectRatio as '9:16'|'16:9');}
         return dataUrl('image/png',await fs.readFile(master));
       },
       render:async(segments,captions,settings)=>{
@@ -539,7 +543,7 @@ export class ReferenceDesktopBridge {
         for(const segment of segments){segment.audioPath=(await dependencies.materialize(text(segment.audioAssetId,'音频资产'),'audio')).path;segment.videoPath=(await dependencies.materialize(text(segment.videoAssetId,'视频资产'),'video')).path;}
         await this.save(ownerId,store);
         await fs.mkdir(directory,{recursive:true});const outputPath=path.join(directory,'complete.mp4'),subtitlePath=path.join(directory,'complete.srt');
-        await this.deps.exportVideo(segments.map(s=>({type:'talk' as const,videoPath:s.videoPath,audioPath:s.audioPath})),outputPath,{aspectRatio:settings.aspectRatio,strictAudio:true,subtitles:captions});
+        await this.deps.exportVideo(segments.map(s=>({type:'talk' as const,videoPath:s.videoPath,audioPath:s.audioPath})),outputPath,{aspectRatio:settings.aspectRatio as '9:16'|'16:9',strictAudio:true,subtitles:captions});
         const stat=await fs.lstat(outputPath);if(!stat.isFile()||stat.isSymbolicLink()||!stat.size)fail('本地合成未产生有效完整视频');
         await fs.writeFile(subtitlePath,buildReferenceSrt(captions),'utf8');return {outputPath,subtitlePath};
       },
@@ -581,7 +585,7 @@ export class ReferenceDesktopBridge {
 
   private async createProject(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> {
     const store = await this.load(ownerId);
-    if (!store.consent.likeness || !store.consent.voice) fail('请先完成肖像和声音双重同意');
+    if (!this.consentView(store).likeness || !this.consentView(store).voice) fail('请先完成肖像和声音双重同意');
     const sourceKind = request.source || 'history';
     if (sourceKind !== 'text' && sourceKind !== 'history') fail('脚本来源无效');
     let scriptId = '', snapshotId: string | undefined, title = '自备口播', sourceShots: unknown[];
@@ -638,7 +642,7 @@ export class ReferenceDesktopBridge {
   }
 
   private paidRequestId(request: ReferenceVideoRequest): string { const value = text(request.requestId, 'requestId'); if (request.costConfirmed !== true) fail('收费动作必须确认成本'); return value; }
-  private beginPaid(store: OwnerStore, op: string, requestId: string, request: ReferenceVideoRequest): void { if (!store.consent.likeness || !store.consent.voice) fail('请先完成肖像和声音双重同意'); store.paidRequests ||= {}; const { op: _requestOp, ...requestWithoutOp } = request; void _requestOp; const fingerprint = createHash('sha256').update(JSON.stringify({ op, ...requestWithoutOp, requestId: undefined })).digest('hex'); const prior = store.paidRequests[requestId]; if (prior && (prior.op !== op || prior.fingerprint !== fingerprint)) fail('requestId已用于其他请求'); if (prior?.status === 'pending') fail('上次收费请求状态未知，禁止自动重发'); store.paidRequests[requestId] = { op, fingerprint, status: 'pending' }; }
+  private beginPaid(store: OwnerStore, op: string, requestId: string, request: ReferenceVideoRequest): void { if (!this.consentView(store).likeness || !this.consentView(store).voice) fail('请先完成肖像和声音双重同意'); store.paidRequests ||= {}; const { op: _requestOp, ...requestWithoutOp } = request; void _requestOp; const fingerprint = createHash('sha256').update(JSON.stringify({ op, ...requestWithoutOp, requestId: undefined })).digest('hex'); const prior = store.paidRequests[requestId]; if (prior && (prior.op !== op || prior.fingerprint !== fingerprint)) fail('requestId已用于其他请求'); if (prior?.status === 'pending') fail('上次收费请求状态未知，禁止自动重发'); store.paidRequests[requestId] = { op, fingerprint, status: 'pending' }; }
   private finishPaid(store: OwnerStore, op: string, requestId: string): void { store.paidRequests ||= {}; const prior = store.paidRequests[requestId]; if (prior && prior.op === op) prior.status = 'done'; }
   private async shotAudio(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> {
     const { store, project } = await this.project(ownerId, request.projectId); const shot = this.findShot(project, request);

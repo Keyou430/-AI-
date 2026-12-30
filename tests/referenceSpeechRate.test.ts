@@ -29,7 +29,7 @@ test('任务冻结所选语速和提示词，重启恢复旧任务时不补写�
  for(let i=0;i<12&&legacy.status==='running';i++)await advanceSingleVideoWork(legacy,deps);assert.equal(legacy.status,'succeeded');assert.equal(calls.filter(c=>c.op==='shot.submit').length,1);assert.equal(calls.find(c=>c.op==='shot.submit')?.prompt,'历史冻结提示词。');assert.equal(legacy.settings.speechRate,undefined);
 });
 test('供应商请求仅通过prompt引导语速，不新增speed或speech_rate参数',async()=>{
- const calls:any[]=[];const provider=createReferenceProvider({role:'video',protocol:'dashscope-happywan',endpoint:'https://ws-offline-native.cn-beijing.maas.aliyuncs.com',model:'happywan-test',apiKey:'offline-only'},async(_url,init)=>{calls.push(JSON.parse(String(init?.body)));return new Response(JSON.stringify({output:{task_id:'mock-rate'}}),{status:200});});const p=plan({speechRate:'fast'});
+ const calls:any[]=[];const provider=createReferenceProvider({role:'video',protocol:'dashscope-happywan',endpoint:'https://ws-offline-native.cn-beijing.maas.aliyuncs.com',model:'happywan',apiKey:'offline-only'},async(_url,init)=>{calls.push(JSON.parse(String(init?.body)));return new Response(JSON.stringify({output:{task_id:'mock-rate'}}),{status:200});});const p=plan({speechRate:'fast'});
  await provider.submitShot({imageUrl:'data:image/png;base64,eA==',audioUrl:'data:audio/wav;base64,eA==',nativeAudio:true,durationSec:p.settings.durationSec,resolution:'720P',aspectRatio:'9:16',prompt:p.prompt,riskConfirmed:true});assert.equal(calls.length,1);assert.equal(calls[0].input.prompt,p.prompt);assert.ok(calls[0].input.prompt.includes('语速较快'));for(const key of ['speed','speech_rate','speechRate']){assert.equal(key in calls[0].parameters,false);assert.equal(key in calls[0],false);}assert.equal(calls[0].parameters.audio,true);assert.equal(calls[0].parameters.watermark,false);
 });
 
@@ -55,6 +55,6 @@ test('规划后语速变化使旧授权失效，不启动收费任务',async t=>
 test('非法语速在规划时拒绝，不持久化计划或发起收费操作',async t=>{
  const f=await fixture(t);for(const speechRate of [null,'1.2x',false,{}]){const result=await f.run({op:'project.plan',projectId:f.project.id,mode:'single-pass',referenceAudioId:(await f.read()).assets.find((a:any)=>a.role==='recording').id,settings:{speechRate}});assert.equal(result.success,false);assert.equal(result.errorCode,'INVALID_SPEECH_RATE');}assert.equal((await f.read()).projects[0].planned,undefined);assert.equal(f.calls.some(c=>c.op==='shot.submit'),false);
 });
-test('界面提供三档语速、保留恢复与新建重置路径，不宣称精确倍速',async()=>{
- const source=await fs.readFile(path.resolve('src/views/ReferenceVideoView.tsx'),'utf8');assert.ok(source.includes("aria-label='口播语速'"));assert.ok(source.includes('speechRate'));for(const word of ['较慢','标准','较快','不是精确倍速'])assert.ok(source.includes(word),word);assert.ok(source.includes('project?.plan?.settings'));assert.ok(source.includes('setSettings(DEFAULT_REFERENCE_SETTINGS)'));
+test('界面提供三档语速、保留恢复与新建重置路径',async()=>{
+ const source=await fs.readFile(path.resolve('src/views/ReferenceVideoView.tsx'),'utf8');assert.ok(source.includes("aria-label='口播语速'"));assert.ok(source.includes('speechRate'));for(const word of ['较慢','标准','较快'])assert.ok(source.includes(word),word);assert.ok(source.includes('project?.plan?.settings'));assert.ok(source.includes('setSettings(DEFAULT_REFERENCE_SETTINGS)'));
 });

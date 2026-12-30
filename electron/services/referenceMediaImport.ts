@@ -9,22 +9,24 @@ export interface ReferenceImportedMedia { type: string; size: number; durationMs
 export interface ReferenceMediaImportDriver {
   choose(kind: ReferenceImportKind): Promise<string[] | undefined>;
   prepare(source: string, target: string, kind: ReferenceImportKind): Promise<ReferenceImportedMedia>;
-  extractVoice(source: string, target: string, startMs: number, endMs: number): Promise<ReferenceImportedMedia>;
+  extractVoice(source: string, target: string, startMs: number, endMs: number, nativeAudio?: boolean): Promise<ReferenceImportedMedia>;
 }
 const MAX_BYTES = 200 * 1024 * 1024;
 const TYPES: Record<string, string> = { '.wav':'audio/wav', '.mp3':'audio/mpeg', '.m4a':'audio/mp4', '.mp4':'video/mp4', '.mov':'video/quicktime' };
 const DEMUXERS: Record<string, string> = { '.wav':'wav', '.mp3':'mp3', '.m4a':'mov', '.mp4':'mov', '.mov':'mov' };
 function reject(code: string, message: string): never { throw Object.assign(new Error(message), {code}); }
 
-export function validateVoiceRange(durationMs: number, startMs: unknown, endMs: unknown): { startMs: number; endMs: number } {
-  if (typeof startMs !== 'number' || typeof endMs !== 'number' || !Number.isFinite(durationMs) || !Number.isInteger(startMs) || !Number.isInteger(endMs) || startMs < 0 || endMs > durationMs || endMs - startMs < 5000 || endMs - startMs > 60000) {
-    reject('VOICE_RANGE_INVALID', '请选择源文件内 5～60 秒的声音片段，起止时间不能越界；建议录样 10～20 秒。');
+export function validateVoiceRange(durationMs: number, startMs: unknown, endMs: unknown, nativeAudio = false): { startMs: number; endMs: number } {
+  // 原生参考声音与旧TTS录样采用各自契约，避免放开新流程时改坏历史入口。
+  const minMs = nativeAudio ? 2000 : 5000, maxMs = nativeAudio ? 45000 : 60000;
+  if (typeof startMs !== 'number' || typeof endMs !== 'number' || !Number.isFinite(durationMs) || !Number.isInteger(startMs) || !Number.isInteger(endMs) || startMs < 0 || endMs > durationMs || endMs - startMs < minMs || endMs - startMs > maxMs) {
+    reject('VOICE_RANGE_INVALID', '请选择源文件内 ' + minMs / 1000 + '～' + maxMs / 1000 + ' 秒的声音片段，起止时间不能越界；建议录样 10～20 秒。');
   }
   return {startMs, endMs};
 }
 export function validateReferenceVideoBatch(items: Array<{durationMs?: number; size?: number}>): void {
-  if (items.length > 10 || items.some(item => !Number.isFinite(item.durationMs) || item.durationMs! < 2000 || item.durationMs! > 45000 || !Number.isFinite(item.size) || item.size! <= 0 || item.size! > MAX_BYTES) || items.reduce((n,item) => n + item.durationMs!, 0) > 45000 || items.reduce((n,item) => n + item.size!, 0) > MAX_BYTES) {
-    reject('REFERENCE_VIDEO_LIMIT', '参考视频最多 10 段，单段 2～45 秒，累计不超过 45 秒；本机每段及合计均不能超过 200 MB。');
+  if (items.length > 10 || items.some(item => !Number.isFinite(item.durationMs) || item.durationMs! < 2000 || item.durationMs! > 45000 || !Number.isFinite(item.size) || item.size! <= 0 || item.size! > MAX_BYTES) || items.reduce((n,item) => n + item.durationMs!, 0) > 45000) {
+    reject('REFERENCE_VIDEO_LIMIT', '参考视频最多 10 段，单段 2～45 秒，累计不超过 45 秒；单段文件不能超过 200 MB。');
   }
 }
 
@@ -49,7 +51,7 @@ export function parseReferenceProbe(value: unknown, extension: string, size: num
   const durations = [raw.format?.duration,...raw.streams.map(item=>item.duration)].map(Number).filter(n=>Number.isFinite(n)&&n>0);
   const durationMs = Math.round(Math.max(0,...durations)*1000), hasAudio = raw.streams.some(item=>item.codec_type==='audio');
   if(!durationMs || durationMs>3600000)reject('MEDIA_DURATION_INVALID','源素材必须有有效时长，声音源最长 60 分钟。');
-  if(kind==='voiceSource' && durationMs < 5000) reject('MEDIA_DURATION_INVALID','声音源不足 5 秒，请选择更长的本人录音。');
+  if(kind==='voiceSource' && durationMs < 2000) reject('MEDIA_DURATION_INVALID','声音源不足 2 秒，请选择更长的本人录音。');
   if(kind==='voiceSource' && !hasAudio)reject('MEDIA_AUDIO_MISSING','该文件没有可用音轨，不能提取本人声音。');
   if(kind==='referenceVideo'){
     const video=raw.streams.find(item=>item.codec_type==='video');
@@ -79,8 +81,8 @@ export async function prepareReferenceMedia(source: string,target: string,kind: 
   await command(tools.ffmpegPath,['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe','-f',DEMUXERS[path.extname(source).toLowerCase()],'-i',source,'-map','0:v:0','-map','0:a:0?','-t',(info.durationMs/1000).toFixed(3),'-vf',scale,'-r','30','-c:v','libx264','-preset','veryfast','-crf','23','-maxrate','2M','-bufsize','4M','-pix_fmt','yuv420p','-c:a','aac','-b:a','96k','-map_metadata','-1','-movflags','+faststart','-n',target]);
   return inspect(target,'referenceVideo');
 }
-export async function extractReferenceVoice(source: string,target: string,startMs: number,endMs: number): Promise<ReferenceImportedMedia> {
-  const info=await inspect(source,'voiceSource');validateVoiceRange(info.durationMs,startMs,endMs);
+export async function extractReferenceVoice(source: string,target: string,startMs: number,endMs: number,nativeAudio = false): Promise<ReferenceImportedMedia> {
+  const info=await inspect(source,'voiceSource');validateVoiceRange(info.durationMs,startMs,endMs,nativeAudio);
   const tools=resolveReferenceMediaTools();
   await command(tools.ffmpegPath,['-hide_banner','-loglevel','error','-nostdin','-protocol_whitelist','file,pipe','-f',DEMUXERS[path.extname(source).toLowerCase()],'-i',source,'-ss',(startMs/1000).toFixed(3),'-t',((endMs-startMs)/1000).toFixed(3),'-map','0:a:0','-vn','-ac','1','-ar','16000','-c:a','pcm_s16le','-map_metadata','-1','-n',target]);
   const extracted=await inspect(target,'voiceSource');
