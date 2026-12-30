@@ -99,7 +99,7 @@ test('素材输入能力异常时明确提示本机检查，不要求服务器�
   assert.equal(state.configured, false);
   assert.equal(state.serviceError, undefined);
   assert.equal(state.configurationIssues.length, 1);
-  assert.match(state.configurationIssues[0], /本地素材输入/);
+  assert.match(state.configurationIssues[0], /素材上传尚未就绪.*检查客户端/);
   assert.doesNotMatch(state.configurationIssues[0], /REFERENCE_MEDIA_ORIGIN/);
   assert.doesNotMatch(state.configurationIssues[0], /大模型设置/);
 }));
@@ -121,7 +121,7 @@ test('全部就绪才标记可生成，状态响应不包含误导性缺项', ()
 
 test('没有本地运行器时提示客户端初始化而不是绑定服务器', () => withBridge(undefined, state => {
   assert.equal(state.configured, false);
-  assert.match(state.serviceError, /客户端.*运行器.*初始化/);
+  assert.match(state.serviceError, /数字人功能尚未就绪.*检查本地配置/);
   assert.deepEqual(state.configurationIssues, []);
 }));
 

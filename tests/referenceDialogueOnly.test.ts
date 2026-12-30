@@ -114,5 +114,5 @@ test('工作台当前稿和指定快照传入相同完整台词，单次生成�
 test('数字人台词编辑界面不再提供会被忽略的分镜标题和运镜输入',async()=>{
  const source=await fs.readFile(path.resolve('src/views/ReferenceVideoView.tsx'),'utf8');
  assert.equal(source.includes("name='scene'"),false);assert.equal(source.includes("name='title'"),false);
- assert.ok(source.includes('保存台词'));assert.ok(source.includes('仅提取最终脚本台词'));
+ assert.ok(source.includes('保存台词'));assert.ok(source.includes('填写需要讲述的完整台词'));
 });

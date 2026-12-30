@@ -76,7 +76,7 @@ export class RemoteAuthService implements Pick<AuthService,
   referenceContext(senderId: number, ownerId: string) {
     const session = this.sessions.get(senderId);
     const isCurrent = () => !!session && !session.controller.signal.aborted && session.user.id === ownerId && this.sessions.get(senderId) === session;
-    const assertCurrent = () => { if (!isCurrent()) throw new AuthError('AUTH_REQUIRED', '登录已变更，请重新打开本人出镜。'); };
+    const assertCurrent = () => { if (!isCurrent()) throw new AuthError('AUTH_REQUIRED', '登录已变更，请重新打开数字人。'); };
     assertCurrent();
     return { isCurrent, assertCurrent, authority: this.baseUrl, signal: session!.controller.signal };
   }

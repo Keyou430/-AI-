@@ -59,5 +59,5 @@ test('规划后的明确秒数改变使旧授权失效',async t=>{
  const f=await fixture(t);const {plan}=await f.ok(f.request());const data=await f.read();data.projects[0].planned.settings.durationSec++;await fs.writeFile(f.file,JSON.stringify(data));const result=await f.run({op:'project.start',projectId:f.project.id,planId:plan.id,maxPaidOperations:1,costConfirmed:true,riskConfirmed:true});assert.equal(result.success,false);assert.equal((await f.read()).projects[0].complete,undefined);
 });
 test('界面明确按台词估算并展示预估，不再把智能时长当作足够朗读时间',async()=>{
- const source=await fs.readFile(path.resolve('src/views/ReferenceVideoView.tsx'),'utf8');assert.ok(source.includes('按台词估算'));assert.ok(source.includes('仅估算'));assert.ok(source.includes('narrationTiming'));assert.equal(source.includes('>智能（最长45秒）</option>'),false);
+ const source=await fs.readFile(path.resolve('src/views/ReferenceVideoView.tsx'),'utf8');assert.ok(source.includes('预计口播约'));assert.ok(source.includes('（估算）'));assert.ok(source.includes('narrationTiming'));assert.equal(source.includes('>智能（最长45秒）</option>'),false);
 });

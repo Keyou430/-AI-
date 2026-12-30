@@ -10,7 +10,7 @@ import type { ProviderModule, ProviderSettings, ProviderSettingsInput } from '..
 import { DEEPSEEK_PRESET, IMAGE_PRESETS, PROVIDER_MODULE_FIELDS } from '../../electron/services/providerConfig';
 import { DEFAULT_VIDEO_PARSER_OPTIONS, type VideoParserOptions } from '../../electron/services/videoParserConfig';
 
-const moduleTitles: Record<ProviderModule, string> = { llm: '智能二创', extraction: '内容提取', image: '图片生成', reference: '本人出镜' };
+const moduleTitles: Record<ProviderModule, string> = { llm: '智能二创', extraction: '内容提取', image: '图片生成', reference: '数字人' };
 function editableConfig(config: ProviderSettings): ProviderSettingsInput {
   return { llmBaseUrl: config.llmBaseUrl, llmModel: config.llmModel, llmApiKey: '',
     videoParserEndpoint: config.videoParserEndpoint, videoParserApiKey: '', videoParserProvider: config.videoParserProvider || 'custom',
@@ -103,7 +103,7 @@ function ProviderModuleCard({ module, initial, onBusyChange, onSaved }: {
       {module === 'image' && input.imageProtocol === 'glm' && <p className="text-xs text-muted-foreground" data-testid="glm-image-limits">智谱托管 GLM-Image 接口仅支持文字生图，整页提示词最多 1000 字符。如需参考图或沿用当前图，请切换 Agnes／Seedream。</p>}
       {module === 'image' && input.imageProtocol === 'sub2api' && <p className="text-xs text-muted-foreground" data-testid="sub2api-image-info">支持文字生图、参考图与文字一起生成，以及沿用当前图优化。提交后等待后台任务完成；取消仅停止本机等待，服务端任务可能继续执行。</p>}
       <details className="disclosure p-3 text-sm"><summary>高级配置</summary>
-        {module === 'reference' && <p className="mt-3 text-xs text-muted-foreground">三个用途各自配置，不改变脚本模型。保存后只影响新任务；旧音色与在途视频保留原绑定。HappyWan 音频参考不保证逐字口型，需先验收试镜。清空配置将同时移除历史模型绑定，旧任务可能无法继续查询。</p>}
+        {module === 'reference' && <p className="mt-3 text-xs text-muted-foreground">三个用途分别配置，保存后用于新任务。清空配置后，旧任务可能无法继续查询。</p>}
         {module === 'llm' && <p className="mt-3 text-xs text-muted-foreground">使用 OpenAI 格式的对话接口与流式输出。模型名称可填写服务商提供的模型标识。</p>}
         {module === 'image' && <p className="mt-3 text-xs text-muted-foreground">按所选厂商提交图片请求，比例跟随图文草案。
           {input.imageProtocol === 'sub2api' ? 'Sub2API 使用同一 API Key 提交和查询任务，最长等待 30 分钟；完成后下载并保存图片，实际尺寸和质量以服务端结果为准。' : input.imageProtocol === 'glm' ? 'GLM-Image 使用像素尺寸生成图片，图片会下载并保存到本机。' : input.imageProtocol === 'seedream' ? 'Seedream 使用 2K 尺寸，单次最多 10 张参考图；模型须支持 Base64 图片返回。' : 'Agnes 使用 1K 尺寸，支持原帖风格、按页素材和沿用当前图优化。'}</p>}
@@ -184,7 +184,7 @@ export function ProviderSettingsForm() {
         {(['llm', 'extraction', 'image', 'reference'] as const).map(module => <ProviderModuleCard key={user.id + module + revision} module={module} initial={config} onSaved={setConfig} onBusyChange={busy => setPendingOperations(count => count + (busy ? 1 : -1))} />)}
       </fieldset> : <p className="text-sm text-muted-foreground">正在读取接口配置…</p>}
     <Modal open={resetOpen} onOpenChange={setResetOpen} title="清空本设备 API 配置"
-      description="将清除智能二创、内容提取、图片生成、本人出镜的配置、密钥及历史模型绑定，清空后需要重新填写并保存。"
+      description="将清除智能二创、内容提取、图片生成、数字人的配置、密钥及历史模型绑定，清空后需要重新填写并保存。"
       centered busy={resetting} initialFocus={cancelReset}
       footer={<><Button ref={cancelReset} variant="ghost" disabled={resetting} onClick={() => setResetOpen(false)}>取消</Button>
         <Button variant="danger" disabled={resetting || pendingOperations > 0} onClick={() => { void reset(); }}>{resetting ? '正在清空…' : '确认清空'}</Button></>}>

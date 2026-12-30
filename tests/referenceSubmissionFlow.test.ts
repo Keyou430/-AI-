@@ -51,7 +51,9 @@ test('直接粘贴后生成自动创建草稿，只确认一次且只提交一�
   assert.deepEqual(f.errors, []);
   assert.equal(f.confirmations.length, 1);
   assert.equal(f.calls.filter(c => c.op === 'project.start').length, 1);
-  for (const text of ['人物相似度', '声音风格', '口型', '不保证完全一致', '可能产生费用']) assert.ok(f.confirmations[0].includes(text), text);
+  for (const text of ['1 次视频生成', '可能收费', '服务商', '人物', '声音', '口型', '字幕', '不保证完全准确']) assert.ok(f.confirmations[0].includes(text), text);
+  assert.ok(f.confirmations[0].length <= 100);
+  assert.doesNotMatch(f.confirmations[0], /同意肖像|同意音色|台词|画幅|时长估算/);
   assert.equal(f.calls.find(c => c.op === 'project.create')?.input.content, '新粘贴的完整台词。');
   assert.ok(f.events.indexOf('project.create') < f.events.indexOf('project.plan'));
   assert.ok(f.events.indexOf('project.plan') < f.events.indexOf('project.start'));
@@ -86,5 +88,5 @@ test('已提交任务禁止以生成入口重新创建收费任务', async () =>
   const f = fixture({ existing: true, locked: true }); f.invoke(); await f.done();
   assert.equal(f.calls.length, 0);
   assert.equal(f.confirmations.length, 0);
-  assert.ok(f.notices.some(notice => notice.includes('快照')));
+  assert.ok(f.notices.some(notice => notice.includes('当前任务已提交，请新建任务后再生成')));
 });

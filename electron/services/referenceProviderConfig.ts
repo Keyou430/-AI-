@@ -15,17 +15,17 @@ export function referenceSettingsForEditing(settings?: Partial<ReferenceSettings
 }
 const protocols = {voice:['dashscope-cosyvoice','reference-v1'],frame:['dashscope-image','reference-v1'],video:['dashscope-happywan','dashscope-wan-s2v','reference-v1']};
 export function referenceEndpoint(value:string):URL {
- let u:URL;try{u=new URL(value)}catch{throw Error('本人出镜接口地址须为 HTTPS 基础地址')}
+ let u:URL;try{u=new URL(value)}catch{throw Error('数字人接口地址须为 HTTPS 基础地址')}
  const h=u.hostname.toLowerCase();
- if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||value.length>2048||h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||(h.startsWith('[')||/^[0-9.]+$/.test(h))||!h.includes('.'))throw Error('本人出镜接口须为不含认证信息的公网 HTTPS 地址');
+ if(u.protocol!=='https:'||u.username||u.password||u.search||u.hash||value.length>2048||h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||(h.startsWith('[')||/^[0-9.]+$/.test(h))||!h.includes('.'))throw Error('数字人接口须为不含认证信息的公网 HTTPS 地址');
  return u;
 }
 export function validateReferenceModel(role:ReferenceRole,value:ReferenceModelInput){
  if(!value||!protocols[role].includes(value.protocol))throw Error('当前模型协议不支持 '+role+' 能力，请选择已适配协议');
- if(typeof value.endpoint!=='string'||typeof value.model!=='string'||!value.model.trim()||value.model.length>128||! /^[a-zA-Z0-9._:/-]+$/.test(value.model))throw Error('本人出镜模型名称或地址无效');
+ if(typeof value.endpoint!=='string'||typeof value.model!=='string'||!value.model.trim()||value.model.length>128||! /^[a-zA-Z0-9._:/-]+$/.test(value.model))throw Error('数字人模型名称或地址无效');
  if(value.endpoint)referenceEndpoint(value.endpoint);
  if(!['own','llm','image','voice'].includes(value.credentialSource)||(role==='voice'&&value.credentialSource==='voice'))throw Error('密钥来源无效或存在循环引用');
- if(value.apiKey!==undefined&&(typeof value.apiKey!=='string'||value.apiKey.length>4096||[10,13].some(c=>value.apiKey!.includes(String.fromCharCode(c)))))throw Error('本人出镜密钥格式无效');
+ if(value.apiKey!==undefined&&(typeof value.apiKey!=='string'||value.apiKey.length>4096||[10,13].some(c=>value.apiKey!.includes(String.fromCharCode(c)))))throw Error('数字人密钥格式无效');
 }
 export function referenceKey(role:ReferenceRole,r:ReferenceSettingsInput,base:Partial<ProviderSettingsInput>):string {
  const value=r[role];if(!value.endpoint)return '';
@@ -42,7 +42,7 @@ export function prepareReference(input:ReferenceSettingsInput,previous:Reference
   const value={protocol:candidate.protocol,endpoint,model:candidate.model.trim(),credentialSource:candidate.credentialSource} as ReferenceModelInput;
   if(value.credentialSource==='own'){
    if(candidate.apiKey?.trim())value.apiKey=candidate.apiKey.trim();
-   else if(old?.credentialSource==='own'&&old.apiKey){if(old.endpoint!==value.endpoint||old.protocol!==value.protocol)throw Error('更换本人出镜接口或协议时须重新输入密钥');value.apiKey=old.apiKey;}
+   else if(old?.credentialSource==='own'&&old.apiKey){if(old.endpoint!==value.endpoint||old.protocol!==value.protocol)throw Error('更换数字人接口或协议时须重新输入密钥');value.apiKey=old.apiKey;}
   }
   result[role]=value;
  }

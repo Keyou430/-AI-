@@ -8,7 +8,7 @@ export interface ReferenceDiagnosticOptions {
 
 // 诊断环节只取固定白名单，不把用户传入的台词、地址或其他业务字段当作日志标签。
 const ACTIONS = new Set([
-  'state', 'consent', 'assets.import', 'assets.remove', 'assets.record', 'assets.media.import', 'assets.voice.extract', 'asset.preview',
+  'state', 'consent', 'assets.import', 'assets.remove', 'assets.record', 'assets.media.import', 'assets.voice.extract', 'assets.rename', 'voice.select', 'asset.preview',
   'history.list', 'project.create', 'project.dialogue.update', 'project.new', 'project.list', 'project.select', 'project.preview', 'project.export', 'project.status', 'project.plan', 'project.start', 'project.advance', 'project.pause', 'project.resume', 'project.recover', 'shot.recover', 'request.status', 'workflow.check', 'asset.register', 'frame.register',
   'voice.enroll', 'voice.status', 'voice.binding', 'voice.recover', 'voice.preview', 'shot.update', 'shot.audio', 'shot.frame', 'shot.confirm',
   'shot.submit', 'shot.poll', 'shot.adopt', 'shot.download', 'capabilities', 'consent.get', 'consent.set',

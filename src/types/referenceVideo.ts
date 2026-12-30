@@ -11,6 +11,8 @@ export type ReferenceVideoOp =
   | 'assets.media.import'
   | 'assets.voice.extract'
   | 'assets.remove'
+  | 'assets.rename'
+  | 'voice.select'
   | 'voice.enroll'
   | 'voice.status'
   | 'voice.binding'

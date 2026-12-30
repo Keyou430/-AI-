@@ -136,7 +136,7 @@ export class LocalProviderService {
         : '内容提取配置不完整：使用自定义厂商时，须填写内容提取接口完整地址');
     }
     const reference = input.reference ?? previous.reference;
-    if (reference) {try {next.reference = prepareReference(reference,previous.reference,next)} catch(error) {throw new AuthError('INVALID_CONFIG', error instanceof Error ? error.message : '本人出镜配置无效')}}
+    if (reference) {try {next.reference = prepareReference(reference,previous.reference,next)} catch(error) {throw new AuthError('INVALID_CONFIG', error instanceof Error ? error.message : '数字人配置无效')}}
     if (legacyImage) next.imageApiKey = next.agnesApiKey;
     if (next.imageProtocol === 'agnes') { next.agnesApiKey = next.imageApiKey; next.agnesModel = next.imageModel; }
     return next;

@@ -185,8 +185,8 @@ export function ReferenceProviderFields({ input, onChange }: ReferenceProviderFi
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="section-title">本人出镜模型</h2>
-        <p className="mt-1 text-xs text-muted-foreground">在原有加密设置中保存。百炼仅为默认，可切换兼容地址与模型；新协议通过适配网关接入。</p>
+        <h2 className="section-title">数字人模型</h2>
+        <p className="mt-1 text-xs text-muted-foreground">选择服务商，填写对应的接口地址、模型名称和密钥。</p>
       </div>
       {(['voice', 'frame', 'video'] as const).map(role => (
         <ReferenceProviderCard key={role} role={role} item={reference[role]} input={input} reference={reference} onUpdate={patch => updateRole(role, patch)} onReset={() => resetRole(role)} />

@@ -12,7 +12,7 @@ import { createReferenceDiagnostics, referenceDiagnosticAction, type ReferenceDi
 
 import { REFERENCE_IMAGE_MAX_COUNT, REFERENCE_IMAGE_MAX_BYTES, REFERENCE_AUDIO_MAX_BYTES, REFERENCE_AUDIO_MIME_TYPES } from '../shared/referenceVideoCapabilities';
 type JsonRecord = Record<string, unknown>;
-export type ReferenceVideoOp = 'state' | 'consent' | 'assets.import' | 'assets.media.import' | 'assets.voice.extract' | 'assets.record' | 'voice.enroll' | 'voice.status' | 'voice.binding' | 'voice.recover' | 'voice.preview' | 'history.list' | 'project.create' | 'project.dialogue.update' | 'project.new' | 'project.list' | 'project.select' | 'shot.update' | 'shot.audio' | 'shot.frame' | 'shot.confirm' | 'shot.submit' | 'shot.poll' | 'shot.adopt' | 'project.export' | 'asset.preview' | 'assets.remove' | 'shot.download' | 'project.preview' | 'project.status' | 'project.plan' | 'project.start' | 'project.advance' | 'project.pause' | 'project.resume' | 'project.recover';
+export type ReferenceVideoOp = 'state' | 'consent' | 'assets.import' | 'assets.media.import' | 'assets.voice.extract' | 'assets.record' | 'voice.enroll' | 'voice.status' | 'voice.binding' | 'voice.recover' | 'voice.preview' | 'history.list' | 'project.create' | 'project.dialogue.update' | 'project.new' | 'project.list' | 'project.select' | 'shot.update' | 'shot.audio' | 'shot.frame' | 'shot.confirm' | 'shot.submit' | 'shot.poll' | 'shot.adopt' | 'project.export' | 'asset.preview' | 'assets.remove' | 'assets.rename' | 'voice.select' | 'shot.download' | 'project.preview' | 'project.status' | 'project.plan' | 'project.start' | 'project.advance' | 'project.pause' | 'project.resume' | 'project.recover';
 export interface ReferenceVideoRequest { op: ReferenceVideoOp; [key: string]: unknown; }
 export interface ReferenceVideoResponse<T = unknown> { success: boolean; data?: T; error?: string; errorCode?: string; operationId?: string; providerFailure?: ReferenceProviderFailure; }
 export interface ReferenceVideoAsset { id: string; name: string; type: string; size?: number; durationMs?: number; hasAudio?: boolean; scene?: string; role?: string; sceneGroup?: string; isPrimary?: boolean; status?: 'local' | 'uploaded' | 'failed'; previewUrl?: string; }
@@ -24,7 +24,7 @@ type HistoryItem = JsonRecord & { id?: string; scriptId?: string; title?: string
 interface StoredAsset extends ReferenceVideoAsset { relativePath: string; bytesSha256: string; role?: string; sceneGroup?: string; isPrimary?: boolean; }
 interface StoredShot extends ReferenceVideoShot { audioText?: string; frameAssetId?: string; audioAssetId?: string; audioPath?: string; cloudShotId?: string; videoAssetId?: string; videoPath?: string; framePath?: string; }
 interface StoredProject extends Omit<ReferenceVideoProject, 'shots'> { ownerId: string; shots: StoredShot[]; consent: ReferenceVideoConsent; planned?: PreparedCompletePlan; planFingerprint?: string; complete?: CompleteWork; }
-interface OwnerStore { activeProjectId?: string | null; consent: ReferenceVideoConsent; consentRevoked?: Partial<Record<'likeness' | 'voice', boolean>>; assets: StoredAsset[]; projects: StoredProject[]; voiceId?: string; voiceStatus?: 'pending' | 'ready' | 'failed'; paidRequests?: Record<string, { op: string; fingerprint: string; status: 'pending' | 'done' }>; }
+interface OwnerStore { referenceAudioId?: string | null; activeProjectId?: string | null; consent: ReferenceVideoConsent; consentRevoked?: Partial<Record<'likeness' | 'voice', boolean>>; assets: StoredAsset[]; projects: StoredProject[]; voiceId?: string; voiceStatus?: 'pending' | 'ready' | 'failed'; paidRequests?: Record<string, { op: string; fingerprint: string; status: 'pending' | 'done' }>; }
 
 export interface ReferenceDesktopBridgeDeps extends ReferenceDiagnosticOptions {
   root: string;
@@ -84,14 +84,16 @@ export class ReferenceDesktopBridge {
       await this.deps.assertCurrent?.();
       const data = await this.dispatch(ownerId, request);
       const job = data.job as JsonRecord | undefined;
-      const outcome = data.canceled ? 'canceled' : job?.status === 'failed' ? 'failed' : 'success';
+      const task = (data.project as { task?: { status?: string } } | undefined)?.task;
+      const taskFailed = ['project.start', 'project.advance', 'project.recover', 'project.resume', 'project.status'].includes(kind) && task?.status === 'failed';
+      const outcome = data.canceled ? 'canceled' : job?.status === 'failed' || taskFailed ? 'failed' : 'success';
       this.diagnostics.write(outcome === 'failed' ? 'warn' : 'info', 'reference.operation.completed', { kind, outcome, durationMs: Math.round(performance.now() - started) });
       return { success: true, data, ...diagnostic };
     } catch (error) {
       const code = (error as { code?: unknown })?.code;
       const errorCode = typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : 'REFERENCE_OPERATION_FAILED';
       this.diagnostics.failure('reference.operation.failed', kind, error, errorCode, Math.round(performance.now() - started));
-      return { success: false, error: error instanceof Error ? error.message : '本人出镜操作失败', errorCode, providerFailure:safeProviderFailure((error as {providerFailure?:unknown})?.providerFailure), ...diagnostic };
+      return { success: false, error: error instanceof Error ? error.message : '数字人操作失败', errorCode, providerFailure:safeProviderFailure((error as {providerFailure?:unknown})?.providerFailure), ...diagnostic };
     }
   }
 
@@ -110,6 +112,8 @@ export class ReferenceDesktopBridge {
       case 'assets.media.import': return this.importMedia(ownerId, request);
       case 'assets.voice.extract': return this.extractVoice(ownerId, request);
       case 'assets.remove': return this.removeAsset(ownerId, request);
+      case 'assets.rename': return this.renameRecording(ownerId, request);
+      case 'voice.select': return this.selectReferenceAudio(ownerId, request);
       case 'assets.record': return this.recordAsset(ownerId, request);
       case 'voice.enroll': return this.voiceEnroll(ownerId, request);
       case 'voice.status': return this.voiceStatus(ownerId);
@@ -140,7 +144,7 @@ export class ReferenceDesktopBridge {
       case 'project.preview': return this.previewProject(ownerId, request);
       case 'shot.download': return this.downloadShot(ownerId, request);
       case 'asset.preview': return this.assetPreview(ownerId, request);
-      default: fail('不支持的本人出镜操作');
+      default: fail('不支持的数字人操作');
     }
   }
 
@@ -163,10 +167,43 @@ export class ReferenceDesktopBridge {
     this.loaded.set(ownerId, parsed); return parsed;
   }
   private async save(ownerId: string, store: OwnerStore): Promise<void> { const directory = this.ownerDirectory(ownerId); await fs.mkdir(directory, { recursive: true }); const temporary = path.join(directory, `reference-video.${this.id()}.tmp`); await fs.writeFile(temporary, JSON.stringify(store), { encoding: 'utf8', mode: 0o600 }); await fs.rename(temporary, this.storePath(ownerId)); }
+  private currentReferenceAudioId(store: OwnerStore): string | null {
+    const recordings = store.assets.filter(asset => asset.role === 'recording' && asset.status !== 'failed' && (REFERENCE_AUDIO_MIME_TYPES as readonly string[]).includes(asset.type));
+    return recordings.find(asset => asset.id === store.referenceAudioId)?.id || recordings.at(-1)?.id || null;
+  }
+
+  private async renameRecording(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> {
+    const store = await this.load(ownerId);
+    const asset = store.assets.find(item => item.id === request.assetId && item.role === 'recording');
+    if (!asset) fail('音色不存在，请重新选择');
+    const rawName = request.name;
+    const controls = new RegExp('[' + String.fromCharCode(0) + '-' + String.fromCharCode(31) + String.fromCharCode(127) + ']');
+    if (typeof rawName !== 'string' || controls.test(rawName) || !rawName.trim() || rawName.trim().length > 80) fail('音色名称须为 1～80 个字符，不能包含换行或控制字符');
+    const name = rawName.trim(), previousName = asset.name;
+    if (name !== previousName) {
+      // 只修改显示名称，不移动文件或更改已确认任务；写入失败还原内存，避免假成功。
+      asset.name = name;
+      try { await this.save(ownerId, store); } catch (error) { asset.name = previousName; throw error; }
+      this.diagnostics.write('info', 'reference.voice.renamed', { kind: 'assets.rename', targetId: asset.id, outcome: 'success' });
+    }
+    return { asset: this.assetView(ownerId, asset) };
+  }
+
+  private async selectReferenceAudio(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> {
+    const store = await this.load(ownerId);
+    const asset = store.assets.find(item => item.id === request.assetId && item.role === 'recording' && item.status !== 'failed' && (REFERENCE_AUDIO_MIME_TYPES as readonly string[]).includes(item.type));
+    if (!asset) fail('音色不存在或已失效，请重新选择');
+    const previousId = store.referenceAudioId;
+    store.referenceAudioId = asset.id;
+    try { await this.save(ownerId, store); } catch (error) { store.referenceAudioId = previousId; throw error; }
+    this.diagnostics.write('info', 'reference.voice.selected', { kind: 'voice.select', targetId: asset.id, outcome: 'success' });
+    return { referenceAudioId: asset.id };
+  }
+
   private async state(ownerId: string, singlePass=false): Promise<JsonRecord> {
     const store = await this.load(ownerId);
     let capabilities: JsonRecord | undefined;
-    let serviceError = this.deps.cloud ? undefined : '客户端本人出镜运行器尚未初始化，请检查本地配置。';
+    let serviceError = this.deps.cloud ? undefined : '数字人功能尚未就绪，请检查本地配置。';
     if (this.deps.cloud) {
       try { capabilities = await this.cloudAction(ownerId, { op: 'capabilities', ...(singlePass?{mode:'single-pass'}:{}) }, false); }
       catch (cause) { serviceError = cause instanceof Error ? cause.message.slice(0, 300) : '无法检查本地视频运行器，请检查客户端与模型配置。'; }
@@ -184,16 +221,16 @@ export class ReferenceDesktopBridge {
       if (!singlePass && !providers?.cosyvoice) configurationIssues.push('本人音色与口播尚未配置完整，请在大模型设置中核对地址、模型和密钥。');
       if (!singlePass && !capabilities.frameGeneration) configurationIssues.push('分镜确认图尚未配置完整，请在大模型设置中核对地址、模型和密钥。');
       if (!providers?.wan) configurationIssues.push('对口型视频尚未配置完整，请在大模型设置中核对 HappyWan 或当前所选服务的地址、模型和密钥。');
-      if (!capabilities.mediaHost) configurationIssues.push('本地素材输入能力尚未就绪，请检查客户端与所选模型的输入要求；鉴权服务器不提供素材托管。');
+      if (!capabilities.mediaHost) configurationIssues.push('素材上传尚未就绪，请检查客户端与视频模型配置。');
     }
     if(singlePass && capabilities){
       const issue=capabilities.singleVideoError as {code?:unknown;message?:unknown}|undefined;
       if(issue && ['INVALID_HAPPYWAN_ENDPOINT','SINGLE_VIDEO_PROTOCOL_REQUIRED'].includes(String(issue.code)) && typeof issue.message==='string')configurationIssues.push(issue.message.slice(0,300));
-      else if(capabilities.videoProtocol!=='dashscope-happywan')configurationIssues.push('整片原生口播需选择HappyWan协议，不会自动换模型或拆段。');
-      else if(capabilities.singleVideoReady!==true)configurationIssues.push('当前运行器尚未通过整片接口配置校验，请刷新或升级客户端；未提交生成。');
+      else if(capabilities.videoProtocol!=='dashscope-happywan')configurationIssues.push('请在大模型设置中选择支持整片生成的 HappyWan 模型。');
+      else if(capabilities.singleVideoReady!==true)configurationIssues.push('视频模型尚未就绪，请检查配置或更新客户端。');
     }
     const configured = !serviceError && (this.deps.providerConfigured ? await this.deps.providerConfigured() : Boolean(capabilities && configurationIssues.length === 0));
-    return { ...this.projectSelectionState(store), configured, completeConfigured: !serviceError && (singlePass?capabilities?.singleVideoWorkflowVersion===1 && capabilities?.singleVideoReady===true && capabilities?.videoProtocol==='dashscope-happywan':capabilities?.completeWorkflowVersion===1 && Boolean((capabilities?.providers as JsonRecord|undefined)?.cosyvoice)) && Boolean((capabilities?.providers as JsonRecord|undefined)?.wan && capabilities?.mediaHost), serviceError, configurationIssues, videoRiskRequired: capabilities?.videoRiskRequired === true, referenceVideoSupported: capabilities?.referenceVideoSupported === true, models: capabilities?.models, warnings: capabilities?.warnings, voiceDeletionPending: remote?.voiceDeletionPending === true, consent, assets: store.assets.map(item => this.assetView(ownerId, item)), voice: store.voiceId ? { voiceId: store.voiceId, status: store.voiceStatus || 'pending', enrolled: store.voiceStatus === 'ready' } : null, project: this.projectView(this.currentProject(store)) };
+    return { ...this.projectSelectionState(store), referenceAudioId: this.currentReferenceAudioId(store), configured, completeConfigured: !serviceError && (singlePass?capabilities?.singleVideoWorkflowVersion===1 && capabilities?.singleVideoReady===true && capabilities?.videoProtocol==='dashscope-happywan':capabilities?.completeWorkflowVersion===1 && Boolean((capabilities?.providers as JsonRecord|undefined)?.cosyvoice)) && Boolean((capabilities?.providers as JsonRecord|undefined)?.wan && capabilities?.mediaHost), serviceError, configurationIssues, videoRiskRequired: capabilities?.videoRiskRequired === true, referenceVideoSupported: capabilities?.referenceVideoSupported === true, models: capabilities?.models, warnings: capabilities?.warnings, voiceDeletionPending: remote?.voiceDeletionPending === true, consent, assets: store.assets.map(item => this.assetView(ownerId, item)), voice: store.voiceId ? { voiceId: store.voiceId, status: store.voiceStatus || 'pending', enrolled: store.voiceStatus === 'ready' } : null, project: this.projectView(this.currentProject(store)) };
   }
   private consentView(store: OwnerStore, remote?: JsonRecord): ReferenceVideoConsent {
     if (this.deps.defaultMaterialUse) return { likeness: true, voice: true, updatedAt: store.consent.updatedAt };
@@ -228,7 +265,7 @@ export class ReferenceDesktopBridge {
       }
       await this.save(ownerId, store);
     }
-    const remote = await this.cloudAction(ownerId, { op: 'consent.set', scope, granted, noticeVersion: text(request.noticeVersion || 'reference-video-v1', 'noticeVersion'), purpose: text(request.purpose || '本人出镜参考视频', 'purpose'), requestId: this.id() }, false);
+    const remote = await this.cloudAction(ownerId, { op: 'consent.set', scope, granted, noticeVersion: text(request.noticeVersion || 'reference-video-v1', 'noticeVersion'), purpose: text(request.purpose || '数字人参考视频', 'purpose'), requestId: this.id() }, false);
     const item = record(remote.consent, 'consent');
     store.consentRevoked = { ...store.consentRevoked, [kind]: item.granted !== true };
     store.consent = { ...store.consent, [kind]: item.granted === true, updatedAt: typeof item.updatedAt === 'string' ? item.updatedAt : this.now() };
@@ -236,7 +273,14 @@ export class ReferenceDesktopBridge {
     return { consent: store.consent, voiceDeletionPending: remote.voiceDeletionPending === true, ...(typeof remote.warning === 'string' ? { warning: remote.warning } : {}) };
   }
 
-  private async persistBytes(ownerId: string, store: OwnerStore, name: string, type: string, bytes: Buffer, scene?: string, metadata: { role?: string; sceneGroup?: string; isPrimary?: boolean } = {}): Promise<StoredAsset> { const isImage = IMAGE_TYPES.has(type), isAudio = AUDIO_TYPES.has(type), isVideo = VIDEO_TYPES.has(type); if (!isImage && !isAudio && !isVideo) fail('只允许受控图片或音频格式'); if (bytes.length > (isImage ? MAX_IMAGE_BYTES : isAudio ? MAX_AUDIO_BYTES : 200 * 1024 * 1024)) fail('媒体文件超过大小限制'); const assetId = this.id(); const relativePath = path.join('assets', assetId + extension(type)); const directory = path.join(this.ownerDirectory(ownerId), 'assets'); await fs.mkdir(directory, { recursive: true }); const target = path.join(this.ownerDirectory(ownerId), relativePath); const temporary = target + `.${this.id()}.tmp`; await fs.writeFile(temporary, bytes, { mode: 0o600 }); await fs.rename(temporary, target); const asset: StoredAsset = { id: assetId, name: name || assetId, type, size: bytes.length, ...(scene ? { scene } : {}), ...metadata, status: 'uploaded', previewUrl: undefined, relativePath, bytesSha256: createHash('sha256').update(bytes).digest('hex') }; store.assets.push(asset); await this.save(ownerId, store); return asset; }
+  private async persistBytes(ownerId: string, store: OwnerStore, name: string, type: string, bytes: Buffer, scene?: string, metadata: { role?: string; sceneGroup?: string; isPrimary?: boolean } = {}): Promise<StoredAsset> { const isImage = IMAGE_TYPES.has(type), isAudio = AUDIO_TYPES.has(type), isVideo = VIDEO_TYPES.has(type); if (!isImage && !isAudio && !isVideo) fail('只允许受控图片或音频格式'); if (bytes.length > (isImage ? MAX_IMAGE_BYTES : isAudio ? MAX_AUDIO_BYTES : 200 * 1024 * 1024)) fail('媒体文件超过大小限制'); const assetId = this.id(); const relativePath = path.join('assets', assetId + extension(type)); const directory = path.join(this.ownerDirectory(ownerId), 'assets'); await fs.mkdir(directory, { recursive: true }); const target = path.join(this.ownerDirectory(ownerId), relativePath); const temporary = target + `.${this.id()}.tmp`; await fs.writeFile(temporary, bytes, { mode: 0o600 }); await fs.rename(temporary, target); const asset: StoredAsset = { id: assetId, name: name || assetId, type, size: bytes.length, ...(scene ? { scene } : {}), ...metadata, status: 'uploaded', previewUrl: undefined, relativePath, bytesSha256: createHash('sha256').update(bytes).digest('hex') }; const previousAudioId = store.referenceAudioId; store.assets.push(asset);
+    if (this.deps.defaultMaterialUse && metadata.role === 'recording') store.referenceAudioId = asset.id;
+    try { await this.save(ownerId, store); } catch (error) {
+      store.assets = store.assets.filter(item => item.id !== asset.id); store.referenceAudioId = previousAudioId;
+      await fs.rm(target, { force: true }).catch(() => {}); throw error;
+    }
+    if (metadata.role === 'recording') this.diagnostics.write('info', 'reference.voice.saved', { kind: 'assets.record', targetId: asset.id, outcome: 'success' });
+    return asset; }
   private async assetViewWithContent(ownerId: string, store: OwnerStore, asset: StoredAsset): Promise<ReferenceVideoAsset> {
     // 撤回同意后保留失效索引，但不能再读取已清理的原文件或复用缓存预览。
     if (asset.status === 'failed') return { ...this.assetView(ownerId, asset), previewUrl: undefined };
@@ -295,6 +339,7 @@ export class ReferenceDesktopBridge {
     if (kind === 'referenceVideo' && sources.length + existing.length > 10) throw Object.assign(new Error('参考视频最多 10 段。'), {code:'REFERENCE_VIDEO_LIMIT'});
     const directory = this.ownerDirectory(ownerId); await fs.mkdir(path.join(directory,'assets'),{recursive:true});
     const staged: StoredAsset[] = [], targets: string[] = [];
+    const previousAudioId = store.referenceAudioId;
     try {
       for (const source of sources) {
         const id = this.id(); const relativePath = path.join('assets',id + (kind === 'voiceSource' ? path.extname(source).toLowerCase() : '.mp4'));
@@ -307,11 +352,14 @@ export class ReferenceDesktopBridge {
         if (kind === 'referenceVideo') validateReferenceVideoBatch([...existing,...staged]);
       }
       store.assets.push(...staged);
+      const recording = staged.filter(asset => asset.role === 'recording').at(-1);
+      if (recording) store.referenceAudioId = recording.id;
       if (kind === 'referenceVideo') for (const project of store.projects) for (const shot of project.shots) this.invalidateShot(shot,'video');
       await this.save(ownerId,store);
+      if (recording) this.diagnostics.write('info', 'reference.voice.saved', { kind: 'assets.media.import', targetId: recording.id, outcome: 'success' });
       return {assets:store.assets.map(item => this.assetView(ownerId,item)), imported:staged.map(item => this.assetView(ownerId,item)), project:this.projectView(this.currentProject(store))};
     } catch (error) {
-      store.assets = store.assets.filter(item => !staged.includes(item));
+      store.assets = store.assets.filter(item => !staged.includes(item)); store.referenceAudioId = previousAudioId;
       // 仅清理本次在账号目录生成的文件，不触碰用户选择的原始素材。
       for (const target of targets) await fs.rm(target,{force:true}).catch(() => {});
       throw error;
@@ -327,15 +375,19 @@ export class ReferenceDesktopBridge {
     const sourcePath = path.resolve(this.ownerDirectory(ownerId),source.relativePath);
     if (!isInside(this.ownerDirectory(ownerId),sourcePath)) fail('声音源位置无效');
     const id = this.id(), relativePath = path.join('assets',id+'.wav'), target = path.join(this.ownerDirectory(ownerId),relativePath);
+    const previousAudioId = store.referenceAudioId;
     try {
       const info = await this.deps.media.extractVoice(sourcePath,target,range.startMs,range.endMs,this.deps.defaultMaterialUse === true); await this.deps.assertCurrent?.();
       const bytes = await fs.readFile(target);
       if (bytes.length > 2*1024*1024 || info.type !== 'audio/wav') fail('提取结果不是受控 WAV 录样');
       const asset: StoredAsset = {id,name:'导入声音录样.wav',...info,size:bytes.length,role:'recording',isPrimary:true,status:'local',relativePath,bytesSha256:createHash('sha256').update(bytes).digest('hex')};
-      store.assets.push(asset); await this.save(ownerId,store);
+      store.assets.push(asset);
+      if (this.deps.defaultMaterialUse) store.referenceAudioId = asset.id;
+      await this.save(ownerId,store);
+      this.diagnostics.write('info', 'reference.voice.saved', { kind: 'assets.voice.extract', targetId: asset.id, outcome: 'success' });
       return {asset:this.assetView(ownerId,asset),assets:store.assets.map(item => this.assetView(ownerId,item))};
     } catch (error) {
-      store.assets = store.assets.filter(item => item.id !== id); await fs.rm(target,{force:true}).catch(() => {}); throw error;
+      store.assets = store.assets.filter(item => item.id !== id); store.referenceAudioId = previousAudioId; await fs.rm(target,{force:true}).catch(() => {}); throw error;
     }
   }
 
@@ -356,6 +408,7 @@ export class ReferenceDesktopBridge {
     const target = path.resolve(this.ownerDirectory(ownerId), asset.relativePath);
     if (!isInside(this.ownerDirectory(ownerId), target)) fail('素材位置无效');
     await fs.rm(target, { force: true }); store.assets = store.assets.filter(item => item.id !== asset.id);
+    store.referenceAudioId = this.currentReferenceAudioId(store);
     if (asset.role !== 'voiceSource' && asset.role !== 'recording') for (const project of store.projects) for (const shot of project.shots) this.invalidateShot(shot, asset.role === 'referenceVideo' ? 'video' : 'frame');
     await this.save(ownerId, store);
     return { assets: store.assets.map(item => this.assetView(ownerId, item)), project: this.projectView(this.currentProject(store)) };
@@ -828,6 +881,6 @@ export class ReferenceDesktopBridge {
   private async materializeCloudAsset(ownerId: string, store: OwnerStore, input: unknown, mime: string): Promise<StoredAsset & { path: string; previewUrl: string }> { const value = text(input, 'asset'); let bytes: Buffer; let detected = mime; if (value.startsWith('data:')) { detected = value.slice(5, value.indexOf(';')) || mime; bytes = decodeBase64(value); } else if (/^https:\/\//i.test(value)) { const response = await fetch(value, { redirect: 'error' }); if (!response.ok) fail('云端媒体下载失败'); detected = response.headers.get('content-type')?.split(';')[0] || mime; bytes = Buffer.from(await response.arrayBuffer()); } else { const remote = await this.cloudAction(ownerId, { op: 'asset.get', assetId: value }, false); return this.materializeCloudAsset(ownerId, store, remote.content, mime); } const asset = await this.persistBytes(ownerId, store, `${this.id()}${extension(detected)}`, detected, bytes); asset.previewUrl = dataUrl(detected, bytes); await this.save(ownerId, store); return { ...asset, path: path.join(this.ownerDirectory(ownerId), asset.relativePath), previewUrl: asset.previewUrl }; }
 
   private async assetPreview(ownerId: string, request: ReferenceVideoRequest): Promise<JsonRecord> { const store = await this.load(ownerId); const asset = store.assets.find(item => item.id === text(request.assetId, 'assetId')); if (!asset) fail('素材不存在'); return { asset: await this.assetViewWithContent(ownerId, store, asset) }; }
-  private async cloudAction(ownerId: string, request: JsonRecord, charged: boolean): Promise<JsonRecord> { try { if (!this.deps.cloud) fail('客户端本人出镜模型运行器尚未初始化'); if (charged && request.costConfirmed !== true) fail('收费动作必须确认成本'); await this.deps.assertCurrent?.(); const payload = { ...request, ...(request.requestId ? { requestId: request.requestId } : {}) }; const response = await this.deps.cloud(ownerId, payload); const body = record(response, '模型运行器响应'); if (body.success === false) { const error = record(body.error, '模型运行器错误'); const details=safeProviderFailure(error.providerFailure); throw Object.assign(new Error(details?providerFailureMessage(details):typeof error.message === 'string'?error.message:'模型操作失败'),{code:typeof error.code==='string'?error.code:'PROVIDER_ERROR',providerFailure:details}); } return record(body.data || body, '模型运行器数据'); } catch (error) { this.diagnostics.failure('reference.bridge.model-failed', referenceDiagnosticAction(request.op), error); throw error; } }
+  private async cloudAction(ownerId: string, request: JsonRecord, charged: boolean): Promise<JsonRecord> { try { if (!this.deps.cloud) fail('数字人模型尚未就绪'); if (charged && request.costConfirmed !== true) fail('收费动作必须确认成本'); await this.deps.assertCurrent?.(); const payload = { ...request, ...(request.requestId ? { requestId: request.requestId } : {}) }; const response = await this.deps.cloud(ownerId, payload); const body = record(response, '模型运行器响应'); if (body.success === false) { const error = record(body.error, '模型运行器错误'); const details=safeProviderFailure(error.providerFailure); throw Object.assign(new Error(details?providerFailureMessage(details):typeof error.message === 'string'?error.message:'模型操作失败'),{code:typeof error.code==='string'?error.code:'PROVIDER_ERROR',providerFailure:details}); } return record(body.data || body, '模型运行器数据'); } catch (error) { this.diagnostics.failure('reference.bridge.model-failed', referenceDiagnosticAction(request.op), error); throw error; } }
 }
 export function createReferenceDesktopBridge(deps: ReferenceDesktopBridgeDeps): ReferenceDesktopBridge { return new ReferenceDesktopBridge(deps); }

@@ -12,7 +12,7 @@ test('native subtitle UI explains model-rendered subtitles and shows actual plan
   assert.match(view, /nativeSubtitleKeywords/);
   assert.match(view, /promptPreview/);
   assert.match(view, /不保证|无法保证/);
-  assert.match(view, /原生字幕/);
+  assert.match(view, /字幕重点词/);
   assert.match(view, /parseNativeSubtitleKeywords[\s\S]*controls\.test\(keyword\)[\s\S]*budget > 25000/);
 });
 
@@ -57,7 +57,7 @@ test('history project switching remains available while a task is running or unc
   assert.doesNotMatch(view, /disabled=\{!!busy \|\| recording \|\| hasRunningTask \|\| hasUnconfirmedRequest\} onClick=\{\(\)=>selectProject/);
   assert.doesNotMatch(view, /function selectProject\(projectId:string\) \{ if\(busyRef\.current\|\|recording\|\|hasRunningTask\|\|hasUnconfirmedRequest\)return;/);
   assert.match(view, /selectProject\(projectId:string\) \{ if\(busyRef\.current\|\|recording\)return;/);
-  assert.match(view, /任务仍在后台运行或结果尚未确认/);
+  assert.match(view, /仍有任务运行或结果待核查/);
 });
 
 test('history selection restores project settings with plan fallback and clears stale keywords', async () => {

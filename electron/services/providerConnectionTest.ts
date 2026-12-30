@@ -9,7 +9,7 @@ export async function testProviderConnection(module: ProviderModule, config: Pro
   rawInput: string | undefined, signal: AbortSignal): Promise<ProviderTestResult> {
   signal.throwIfAborted();
   if (module === 'reference') {
-    if(!config.reference)throw new Error('请先填写本人出镜配置。');
+    if(!config.reference)throw new Error('请先填写数字人配置。');
     const reference=prepareReference(config.reference,config.reference,config);
     const missing=REFERENCE_ROLES.filter(role => !reference[role].endpoint || !referenceKey(role,reference,config));
     if(missing.length)return {success:false,error:'未配置完整：'+missing.join('、')};

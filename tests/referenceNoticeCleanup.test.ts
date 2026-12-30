@@ -34,7 +34,7 @@ test('参考视频保留上传限制和素材授权，不展示编码或协议�
   assert.match(markup, /MP4、MOV/);
   assert.match(markup, /最多 10 段/);
   assert.match(markup, /单段 2～45 秒/);
-  assert.match(markup, /单个原文件和处理后文件均不超过 200 MiB/);
+  assert.match(markup, /单个文件不超过 200 MiB/);
   assert.doesNotMatch(markup, /合计不超过 200/);
   assert.match(markup, /仅添加有权使用的素材/);
   assert.match(markup, /添加参考视频/);
@@ -47,7 +47,7 @@ test('声音设置保留录音指导，不展示 TTS 和音色登记技术说明
   }));
   assert.doesNotMatch(markup, /TTS|整片原生口播|不强制转写/);
   assert.match(markup, /保持环境安静/);
-  assert.match(markup, /麦克风录样/);
+  assert.match(markup, /麦克风录音/);
 });
 
 test('任务进度不再重复说明字幕实现方式', () => {

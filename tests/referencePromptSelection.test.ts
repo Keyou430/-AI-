@@ -50,7 +50,7 @@ test('当前原生入口不显示登记或云端试听按钮，旧兼容按钮�
     assert.ok(text(markup).includes('0.0 / 45.0 秒'));
     assert.ok(labels.includes('重新录音'));
   }
-  assert.ok(buttonLabels(renderAssets({ assets: [] })).includes('麦克风录样'));
+  assert.ok(buttonLabels(renderAssets({ assets: [] })).includes('麦克风录音'));
   const legacy = renderToStaticMarkup(createElement(ReferenceVoicePanel, { nativeAudio: false, busy: false, recording: false, recordingMs: 0, enrolled: false, canUseVoice: true, onRecord() {}, onEnroll() {}, onPreview() {} }));
   assert.ok(buttonLabels(legacy).includes('登记音色'));
   assert.ok(text(legacy).includes('0.0 / 60.0 秒'));
@@ -61,7 +61,7 @@ test('提取区域只显示各模式真实片段范围，保留提取按钮', ()
     const markup = renderToStaticMarkup(createElement(ReferenceVoiceImport, { nativeAudio, source, disabled: false, onImport() {}, onRemove() {}, onExtract() {} }));
     assert.ok(text(markup).includes(nativeAudio ? '提取片段请选择 2～45 秒。' : '提取片段请选择 5～60 秒。'));
     for (const removed of ['登记音色', '自动替换', '不会把这个视频', '或收费']) assert.ok(!text(markup).includes(removed), removed);
-    assert.ok(buttonLabels(markup).includes('提取为录样并回听'));
+    assert.ok(buttonLabels(markup).includes(nativeAudio ? '提取并使用' : '提取为录样并回听'));
   }
 });
 
@@ -96,7 +96,7 @@ test('提取成功后自动切换已选的旧录样，只执行本地提取和�
   assert.ok(f.context.assets.some((asset: ReferenceVideoAsset) => asset.id === newRecording.id));
   assert.deepEqual(f.calls.map(call => call.op), ['assets.voice.extract', 'state']);
   assert.ok(f.events.indexOf('assets') < f.events.indexOf('select'));
-  assert.equal(f.notices.at(-1), '录样已提取并设为当前参考声音。');
+  assert.equal(f.notices.at(-1), '音色已保存并选用。');
 });
 
 test('提取失败、刷新失败或页面卸载时保持原参考声音，不触发云端登记', async () => {

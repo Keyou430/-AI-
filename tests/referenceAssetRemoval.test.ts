@@ -65,11 +65,11 @@ test('只能删除托管目录内文件，拒绝越界路径',async t=>{
 
 test('多个历史声音源都能被选择并移除，不只展示最后上传的一项',()=>{
  const sources=[{id:'source1',name:'older-source.wav',type:'audio/wav',role:'voiceSource',durationMs:8000,status:'local'},{id:'source2',name:'latest-source.wav',type:'audio/wav',role:'voiceSource',durationMs:8000,status:'local'}];
- const html=renderToStaticMarkup(React.createElement(ReferenceVoiceImport,{source:sources[1],sources,disabled:false,onImport(){},onRemove(){},onExtract(){}} as any));assert.ok(html.includes('older-source.wav'));assert.ok(html.includes('latest-source.wav'));assert.ok(html.includes('已导入声音文件'));assert.ok(html.includes('移除声音源'));
+ const html=renderToStaticMarkup(React.createElement(ReferenceVoiceImport,{source:sources[1],sources,disabled:false,onImport(){},onRemove(){},onExtract(){}} as any));assert.ok(html.includes('older-source.wav'));assert.ok(html.includes('latest-source.wav'));assert.ok(html.includes('已导入声音文件'));assert.ok(html.includes('移除源文件'));
 });
 
 test('失效视频、声音源和所有录样都有移除入口，不误开放失效素材预览和提取',()=>{
  const assets=[{id:'failed-source',name:'failed-source.mp4',type:'video/mp4',role:'voiceSource',status:'failed',durationMs:8000},{id:'failed-video',name:'failed-video.mp4',type:'video/mp4',role:'referenceVideo',status:'failed',durationMs:8000},{id:'old-recording',name:'old-recording.wav',type:'audio/wav',role:'recording',status:'local'},{id:'failed-recording',name:'failed-recording.wav',type:'audio/wav',role:'recording',status:'failed'}];
  const props={assets,consent:{likeness:true,voice:true},busy:false,inFlight:false,configured:true,sceneGroup:'',setSceneGroup(){},recording:false,recordingMs:0,enrolled:true,referenceVideoSupported:true,onImportMedia(){},onExtractVoice(){},onPreviewMedia(){},onConsent(){},onFiles(){},onRemove(){},onRecord(){},onEnroll(){},onNext(){},onVoicePreview(){}};
- const html=renderToStaticMarkup(React.createElement(ReferenceAssetsPanel,props as any));for(const name of ['failed-source.mp4','failed-video.mp4','old-recording.wav','failed-recording.wav'])assert.ok(html.includes(name),name);assert.ok(html.includes('移除录样'));assert.ok(html.includes('移除参考视频'));assert.ok(html.includes('移除声音源'));assert.equal(html.includes('本机预览'),false);
+ const html=renderToStaticMarkup(React.createElement(ReferenceAssetsPanel,props as any));for(const name of ['failed-source.mp4','failed-video.mp4','old-recording.wav','failed-recording.wav'])assert.ok(html.includes(name),name);assert.ok(html.includes('移除录样'));assert.ok(html.includes('移除参考视频'));assert.ok(html.includes('移除源文件'));assert.equal(html.includes('本机预览'),false);
 });

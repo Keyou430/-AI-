@@ -14,7 +14,7 @@ import { reportReferenceFailure, reportReferenceMediaFailure } from '../services
 import type { ReferenceScriptSource, ReferenceVideoAsset, ReferenceVideoOp, ReferenceVideoProject, ReferenceVideoProjectHistoryItem, ReferenceVideoResponse, ReferenceVideoVoice, ReferenceVoiceBinding } from '../types/referenceVideo';
 
 interface HistoryItem { id: string; scriptId?: string; title?: string; snapshots?: { id: string; title?: string }[]; versions?: { id: string; title?: string }[] }
-interface StateData { hasRunningTask?: boolean; hasUnconfirmedRequest?: boolean; activeProjectId?: string | null; configured: boolean; completeConfigured?: boolean; serviceError?: string; configurationIssues?: string[]; videoRiskRequired?: boolean; referenceVideoSupported?: boolean; models?: Record<string, string>; assets?: ReferenceVideoAsset[]; voice?: ReferenceVideoVoice; project?: ReferenceVideoProject | null }
+interface StateData { referenceAudioId?: string | null; hasRunningTask?: boolean; hasUnconfirmedRequest?: boolean; activeProjectId?: string | null; configured: boolean; completeConfigured?: boolean; serviceError?: string; configurationIssues?: string[]; videoRiskRequired?: boolean; referenceVideoSupported?: boolean; models?: Record<string, string>; assets?: ReferenceVideoAsset[]; voice?: ReferenceVideoVoice; project?: ReferenceVideoProject | null }
 const DEFAULT_REFERENCE_SETTINGS: ReferenceProjectSettings = { aspectRatio: '9:16', resolution: '720P', subtitles: true, durationMode: 'auto', durationSec: -1, subtitleKeywords: [], speechRate: 'normal' };
 const SPEECH_RATE_LABELS: Record<ReferenceSpeechRate,string> = {slow:'较慢',normal:'标准',fast:'较快'};
 const MAX_RECORDING_MS = 45_000;
@@ -35,9 +35,9 @@ export function parseNativeSubtitleKeywords(value: string): string[] {
 }
 
 async function callReferenceVideo<T>(op: ReferenceVideoOp, payload: Record<string, unknown> = {}): Promise<T> {
-  if (!window.electronAPI?.referenceVideo) throw new Error('桌面桥接未配置，无法使用参考生视频。');
+  if (!window.electronAPI?.referenceVideo) throw new Error('数字人功能尚未就绪，请重新打开客户端。');
   const response = await window.electronAPI.referenceVideo({ op, ...payload }) as ReferenceVideoResponse<T>;
-  if (!response?.success || response.data === undefined) throw Object.assign(new Error(response?.error || '参考生视频操作失败。'), { operationId: response?.operationId, code: response?.errorCode });
+  if (!response?.success || response.data === undefined) throw Object.assign(new Error(response?.error || '数字人操作失败。'), { operationId: response?.operationId, code: response?.errorCode });
   return response.data;
 }
 
@@ -136,6 +136,7 @@ export function ReferenceVideoView() {
     setCompleteConfigured(data.completeConfigured===true && !data.serviceError);
     setConfigured(data.configured === true && !data.serviceError); setVideoRiskRequired(data.videoRiskRequired === true);
     setReferenceVideoSupported(data.referenceVideoSupported === true);
+    if (data.referenceAudioId !== undefined) setReferenceAudioId(data.referenceAudioId || '');
     setVideoModel(data.models?.video || ''); setAssets(nextAssets); setVoice(data.voice?.voiceId ? data.voice : undefined); setProject(data.project || null);
     setHasRunningTask(data.hasRunningTask === true); setHasUnconfirmedRequest(data.hasUnconfirmedRequest === true);
     if (!data.voice?.voiceId || data.voice.status !== 'ready') setVoiceAudition(undefined);
@@ -168,7 +169,22 @@ export function ReferenceVideoView() {
     if (!mounted.current) return;
     // 只切换本地参考声音，不调用云端音色登记。
     setReferenceAudioId(data.asset.id);
-    setNotice('录样已提取并设为当前参考声音。');
+    setNotice('音色已保存并选用。');
+  }); }
+  async function renameRecording(asset: ReferenceVideoAsset, name: string): Promise<boolean> {
+    let saved = false;
+    await run('assets.rename', async () => {
+      const data = await callReferenceVideo<{ asset: ReferenceVideoAsset }>('assets.rename', { assetId: asset.id, name });
+      if (!mounted.current) return;
+      // 保留已加载的音频预览；改显示名称不刷新或重写当前任务。
+      setAssets(items => items.map(item => item.id === data.asset.id ? { ...item, name: data.asset.name } : item));
+      setNotice('音色名称已保存。'); saved = true;
+    });
+    return saved;
+  }
+  function selectReferenceAudio(assetId: string) { void run('voice.select', async () => {
+    const data = await callReferenceVideo<{ referenceAudioId: string }>('voice.select', { assetId });
+    if (mounted.current) setReferenceAudioId(data.referenceAudioId);
   }); }
   function previewReferenceMedia(asset: ReferenceVideoAsset) { void run('asset.preview', async () => {
     const data = await callReferenceVideo<{asset:ReferenceVideoAsset}>('asset.preview',{assetId:asset.id});
@@ -194,7 +210,7 @@ export function ReferenceVideoView() {
       const joined = new Float32Array(length); let offset = 0; for (const chunk of samples) { joined.set(chunk, offset); offset += chunk.length; }
       const wav = encodeWav(joined, sampleRate); if (wav.size > 10 * 1024 * 1024) throw new Error('录音超过 10 MB，请缩短后重录');
       await callReferenceVideo('assets.record', { data: await toBase64(wav), durationMs: Math.min(Date.now() - startedAt.current, MAX_RECORDING_MS), mimeType: 'audio/wav', sampleRate: 16000, channels: 1 });
-      setVoiceAudition(undefined); await syncState(); setNotice('本人录样已保存。');
+      setVoiceAudition(undefined); await syncState(); setNotice('音色已保存并选用。');
     });
   }
   function startRecording() { void run('recording.start', async () => {
@@ -253,13 +269,13 @@ export function ReferenceVideoView() {
     if (source === 'history' && !scriptId) throw new Error('请选择历史脚本，或切换到直接粘贴脚本');
     if (source === 'text' && !pastedText.trim()) throw new Error('请粘贴你准备好的口播内容');
     const data = await callReferenceVideo<{ project: ReferenceVideoProject }>('project.create', source === 'text' ? { source, content: pastedText, title: pastedTitle.trim() || undefined } : { source, scriptId, snapshotId: selectedSnapshotId || undefined, title: selectedHistory?.title });
-    setProject(data.project); setDialogueProjectId(data.project.id); setPreviewUrl(''); setNotice('项目已保存。仅将完整台词按顺序合并为一份提示词，只生成一份视频，无需逐镜确认。');
+    setProject(data.project); setDialogueProjectId(data.project.id); setPreviewUrl(''); setNotice('草稿已保存。');
   }); }
-  function previewProject() { const selected=project; if(!selected)return; const epoch=projectEpoch.current; void run('project.preview',async()=>{const data=await callReferenceVideo<{previewUrl:string}>('project.preview',{projectId:selected.id,generated:true});if(epoch!==projectEpoch.current)return;setPreviewUrl(data.previewUrl);setNotice('正在预览已下载的原视频，不调用模型、不拼接。');}); }
+  function previewProject() { const selected=project; if(!selected)return; const epoch=projectEpoch.current; void run('project.preview',async()=>{const data=await callReferenceVideo<{previewUrl:string}>('project.preview',{projectId:selected.id,generated:true});if(epoch!==projectEpoch.current)return;setPreviewUrl(data.previewUrl);setNotice('已加载视频。');}); }
   function loadProjectHistory() { void run('project.list',async()=>{const data=await callReferenceVideo<{projects:ReferenceVideoProjectHistoryItem[];activeProjectId:string|null;hasRunningTask:boolean;hasUnconfirmedRequest:boolean}>('project.list');setProjectHistory(data.projects);setHasRunningTask(data.hasRunningTask);setHasUnconfirmedRequest(data.hasUnconfirmedRequest);setShowProjectHistory(true);}); }
   function selectProject(projectId:string) { if(busyRef.current||recording)return; if(dialogueDirty && !window.confirm('台词有未保存修改，切换项目将放弃这些修改，继续吗？'))return; void run('project.select',async()=>{const epoch=++projectEpoch.current;const data=await callReferenceVideo<{project:ReferenceVideoProject|null;activeProjectId:string|null;hasRunningTask:boolean;hasUnconfirmedRequest:boolean}>('project.select',{projectId});if(epoch!==projectEpoch.current)return;setProject(data.project);setDialogueProjectId(data.project?.id??null);setHasRunningTask(data.hasRunningTask);setHasUnconfirmedRequest(data.hasUnconfirmedRequest);setPreviewUrl('');previewTask.current='';setShowProjectHistory(false);setTab(data.project?.generatedVideoCount ? 'jobs' : 'shots');}); }
-  function startNewProject() { if(busyRef.current||recording)return; if(!window.confirm('新建任务会清空未保存的当前编辑上下文（台词来源、历史选择、当前计划、关键词、错误与预览）。旧任务和已生成视频会保留，不会取消供应商任务。已有素材与音色会保留。继续吗？'))return; void run('project.new',async()=>{const epoch=++projectEpoch.current;const data=await callReferenceVideo<{project:null;activeProjectId:string|null;hasRunningTask:boolean;hasUnconfirmedRequest:boolean}>('project.new',{acknowledgeActiveTasks:true});if(epoch!==projectEpoch.current)return;setProject(null);setDialogueProjectId(null);setSource('history');setSelectedHistoryId('');setSelectedSnapshotId('');setPastedText('');setPastedTitle('');setSettings(DEFAULT_REFERENCE_SETTINGS);setSubtitleKeywordsText('');setError('');setNotice('');setPreviewUrl('');previewTask.current='';setTab('shots');setShowProjectHistory(false);setHasRunningTask(data.hasRunningTask);setHasUnconfirmedRequest(data.hasUnconfirmedRequest);}); }
-  function exportProject() { void run('project.export',async()=>{const data=await callReferenceVideo<{download?:string;downloads?:string[];canceled?:boolean}>('project.export',{projectId:project?.id,format:'mp4',generated:true});if(data.canceled)setNotice('已取消保存，任务与原文件保持不变。');else if(data.download)setNotice('已保存'+(data.downloads?.length||1)+'个视频：'+data.download);else throw new Error('未返回保存位置，不能确认成功');}); }
+  function startNewProject() { if(busyRef.current||recording)return; if(!window.confirm('新建任务将清空当前未保存的台词和设置，已有任务、视频、素材和音色会保留。继续吗？'))return; void run('project.new',async()=>{const epoch=++projectEpoch.current;const data=await callReferenceVideo<{project:null;activeProjectId:string|null;hasRunningTask:boolean;hasUnconfirmedRequest:boolean}>('project.new',{acknowledgeActiveTasks:true});if(epoch!==projectEpoch.current)return;setProject(null);setDialogueProjectId(null);setSource('history');setSelectedHistoryId('');setSelectedSnapshotId('');setPastedText('');setPastedTitle('');setSettings(DEFAULT_REFERENCE_SETTINGS);setSubtitleKeywordsText('');setError('');setNotice('');setPreviewUrl('');previewTask.current='';setTab('shots');setShowProjectHistory(false);setHasRunningTask(data.hasRunningTask);setHasUnconfirmedRequest(data.hasUnconfirmedRequest);}); }
+  function exportProject() { void run('project.export',async()=>{const data=await callReferenceVideo<{download?:string;downloads?:string[];canceled?:boolean}>('project.export',{projectId:project?.id,format:'mp4',generated:true});if(data.canceled)setNotice('已取消保存。');else if(data.download)setNotice('已保存'+(data.downloads?.length||1)+'个视频：'+data.download);else throw new Error('未返回保存位置，不能确认成功');}); }
   function saveFullDialogue() {void run('project.dialogue.update',async()=>{
     if(!project || dialogueProjectId!==project.id)throw new Error('请选择脚本并保存口播项目，或打开历史任务');
     if(dialogueLocked)throw new Error('已提交任务的台词只读，请新建任务后编辑');
@@ -274,7 +290,7 @@ export function ReferenceVideoView() {
   }
   function generateComplete() {
     // 已提交项目严禁再次规划/提交，避免变更任何已确认任务快照。
-    if (project?.task || inFlight || generatedReady) { setNotice('当前任务已提交或已有成片，台词与任务快照保持不变；请新建任务后再生成。'); return; }
+    if (project?.task || inFlight || generatedReady) { setNotice('当前任务已提交，请新建任务后再生成。'); return; }
     void run('project.start', async () => {
       let targetProject = project && dialogueProjectId === project.id ? project : null;
       let dialogue = targetProject ? dialogueDraft : source === 'text' ? pastedText : '';
@@ -298,16 +314,9 @@ export function ReferenceVideoView() {
         subtitleKeywords: nativeSubtitleKeywords
       };
       const referenceCount = assets.filter(a => a.role === 'referenceVideo' && a.status !== 'failed').length;
-      if (referenceCount && !referenceVideoSupported) throw Object.assign(new Error('当前视频协议未适配参考视频，请移除参考视频或明确选择已适配协议；不会忽略素材或自动换供应商。'), { code: 'REFERENCE_VIDEO_UNSUPPORTED' });
-      const actualTiming = estimateReferenceNarrationTiming(dialogue, finalSettings.speechRate ?? 'normal');
-      const durationText = finalSettings.durationMode === 'manual' ? `${finalSettings.durationSec} 秒手动时长` : '模型智能时长';
-      const message = [
-        `即将生成一条整片：${finalSettings.aspectRatio} / ${finalSettings.resolution} / ${durationText}`,
-        `口播时长估算约 ${actualTiming.recommendedDurationSec} 秒（仅供参考，不会阻止提交）。`,
-        `将使用 ${dialogue.trim().length} 字台词、${referenceAudio?.name || '所选参考声音'} 与 ${assets.filter(a => a.role === 'portrait' && a.status !== 'failed').length} 张人像素材。人物相似度、声音风格与口型同步效果受模型能力影响，均不保证完全一致。`,
-        '可能产生费用，金额以服务商为准；本次最多发起 1 次付费生成请求。确认后开始？'
-      ].join(String.fromCharCode(10));
-      if (!window.confirm(message)) { setNotice('已取消，未启动收费生成；已载入的脚本项目和台词草稿保留。'); return; }
+      if (referenceCount && !referenceVideoSupported) throw Object.assign(new Error('当前模型不支持参考视频，请移除参考视频或更换支持的模型。'), { code: 'REFERENCE_VIDEO_UNSUPPORTED' });
+      const message = '本次最多调用 1 次视频生成，可能收费，金额以服务商为准。人物、声音、口型和字幕效果不保证完全准确。继续生成？';
+      if (!window.confirm(message)) { setNotice('已取消生成。'); return; }
 
       let projectId = targetProject?.id;
       if (!projectId) {
@@ -331,7 +340,7 @@ export function ReferenceVideoView() {
         projectId, planId: plan.id, maxPaidOperations: plan.maxPaidOperations, costConfirmed: true, riskConfirmed: true
       });
       previewTask.current = ''; setPreviewUrl(''); setProject(started.project); setTab('jobs');
-      setNotice('整片任务已开始；本次仅提交一次生成请求。');
+      setNotice('视频任务已开始。');
     });
   }
   function controlComplete(op:'project.pause'|'project.resume') {void run(op,async()=>{const data=await callReferenceVideo<{project:ReferenceVideoProject}>(op,{projectId:project?.id});setProject(data.project);});}
@@ -351,58 +360,58 @@ export function ReferenceVideoView() {
   },[tab,project?.id,project?.task?.id,project?.task?.status,generatedReady]);
 
   return <div className='flex min-h-0 min-w-0 flex-1 flex-col bg-background'>
-    <header className='flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-4 md:px-6'><div><p className='text-xs text-muted-foreground'>Reference Video</p><h1 className='mt-1 text-lg font-semibold'>本人出镜视频</h1></div><div className='flex flex-wrap items-center gap-2'><span className='text-xs text-muted-foreground'>{hasRunningTask ? '后台任务继续运行' : serviceError ? '本地运行器异常' : !stateChecked ? '模型配置待检查' : activeConfigured ? '模型配置完整' : '模型未配置完整'}</span><Button size='sm' disabled={!!busy || recording} onClick={startNewProject}>新建任务</Button><Button size='sm' disabled={!!busy || recording} onClick={loadProjectHistory}>历史任务</Button><Button size='sm' onClick={() => openSettings('settings')}>大模型设置</Button><Button size='sm' disabled={!!busy || recording} onClick={() => void run('state', syncState)}><RefreshCw />刷新</Button></div></header>
-    <p className='mx-auto mt-3 max-w-5xl text-xs text-muted-foreground'>人像、录样和其他素材仅在生成时按需发送给所选服务商。</p><ReferenceTabs tab={tab} setTab={setTab} />
+    <header className='flex shrink-0 flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-4 md:px-6'><div><h1 className='mt-1 text-lg font-semibold'>数字人</h1></div><div className='flex flex-wrap items-center gap-2'><span className='text-xs text-muted-foreground'>{hasRunningTask ? '后台任务继续运行' : serviceError ? '功能暂不可用' : !stateChecked ? '模型配置待检查' : activeConfigured ? '模型配置完整' : '模型未配置完整'}</span><Button size='sm' disabled={!!busy || recording} onClick={startNewProject}>新建任务</Button><Button size='sm' disabled={!!busy || recording} onClick={loadProjectHistory}>历史任务</Button><Button size='sm' onClick={() => openSettings('settings')}>大模型设置</Button><Button size='sm' disabled={!!busy || recording} onClick={() => void run('state', syncState)}><RefreshCw />刷新</Button></div></header>
+    <ReferenceTabs tab={tab} setTab={setTab} />
     <div className='min-h-0 flex-1 overflow-y-auto p-4 md:p-6'>
-      {showProjectHistory && <section aria-label='历史任务' className='mx-auto mb-4 max-w-5xl border-b pb-4'><div className='mb-2 flex items-center justify-between'><h2 className='font-semibold'>历史任务</h2><Button size='sm' disabled={!!busy} onClick={()=>setShowProjectHistory(false)}>关闭</Button></div>{(hasRunningTask || hasUnconfirmedRequest) && <p role='status' className='mb-2 text-xs text-amber-700'>任务仍在后台运行或结果尚未确认；切换只读取历史项目，不会取消任务或重新提交。</p>}{projectHistory.length ? <ul className='divide-y rounded-md border'>{projectHistory.map(item=><li key={item.id} className='flex flex-wrap items-center justify-between gap-2 p-3'><div className='min-w-0'><p className='truncate text-sm font-medium'>{item.title}</p><p className='text-xs text-muted-foreground'>{item.generatedVideoCount||0} 个已生成视频{item.task?.status ? ' · '+item.task.status : ''}</p></div><Button size='sm' disabled={!!busy || recording} onClick={()=>selectProject(item.id)}>打开任务</Button></li>)}</ul> : <p className='text-sm text-muted-foreground'>暂无历史任务</p>}</section>}
+      {showProjectHistory && <section aria-label='历史任务' className='mx-auto mb-4 max-w-5xl border-b pb-4'><div className='mb-2 flex items-center justify-between'><h2 className='font-semibold'>历史任务</h2><Button size='sm' disabled={!!busy} onClick={()=>setShowProjectHistory(false)}>关闭</Button></div>{(hasRunningTask || hasUnconfirmedRequest) && <p role='status' className='mb-2 text-xs text-amber-700'>仍有任务运行或结果待核查。</p>}{projectHistory.length ? <ul className='divide-y rounded-md border'>{projectHistory.map(item=><li key={item.id} className='flex flex-wrap items-center justify-between gap-2 p-3'><div className='min-w-0'><p className='truncate text-sm font-medium'>{item.title}</p><p className='text-xs text-muted-foreground'>{item.generatedVideoCount||0} 个已生成视频{item.task?.status ? ' · '+item.task.status : ''}</p></div><Button size='sm' disabled={!!busy || recording} onClick={()=>selectProject(item.id)}>打开任务</Button></li>)}</ul> : <p className='text-sm text-muted-foreground'>暂无历史任务</p>}</section>}
       {(serviceError || (stateChecked && !activeConfigured) || error || notice || (!referenceAudio && tab !== 'setup')) && <div className='mx-auto mb-4 max-w-5xl space-y-2'>
         {serviceError && <Notice text={serviceError} warning />}
         {stateChecked && !activeConfigured && !serviceError && !error && (configurationIssues.length > 0 ? configurationIssues.map((issue, index) => <Notice key={index} text={issue} warning />) : <Notice text='模型配置尚未完整，请检查本机大模型设置后刷新。' warning />)}
-        {!referenceAudio && tab !== 'setup' && <Notice text='请上传本人参考图并准备 WAV / MP3 参考声音。' warning />}
+        {!referenceAudio && tab !== 'setup' && <Notice text='请添加人像和音色。' warning />}
         {(error || notice) && <Notice text={error || notice} warning={!!error} />}
       </div>}
-      {tab === 'setup' && <ReferenceAssetsPanel nativeAudio onImportMedia={importMedia} onExtractVoice={extractVoice} onPreviewMedia={previewReferenceMedia} assets={assets} busy={!!busy} inFlight={inFlight} configured={completeConfigured || configured} sceneGroup={sceneGroup} setSceneGroup={setSceneGroup} recording={recording} recordingMs={recordingMs} enrolled={enrolled} voice={voice} onRefreshVoice={refreshVoice} onRecoverVoice={recoverVoice} onFiles={importImages} onRemove={removeAsset} onRecord={() => { if (recording) void stopRecording(); else startRecording(); }} onEnroll={enrollVoice} voicePreview={voiceAudition} onVoicePreview={previewVoice} onNext={() => setTab('shots')} />}
-      {tab === 'shots' && <div className='mx-auto max-w-5xl space-y-4'><section className='rounded-lg border bg-card p-4 md:p-5'><div className='mb-3 flex flex-wrap items-center justify-between gap-3'><h2 className='font-semibold'>选择历史脚本或粘贴口播内容</h2><span className='text-xs text-muted-foreground'>仅提取最终脚本台词，整片一次生成</span></div><fieldset disabled={!!busy || recording || inFlight} className='min-w-0 space-y-3 disabled:opacity-60'><ScriptSourceFields source={source} setSource={value=>{if(value!==source && prepareScriptSelection())setSource(value);}} history={history} selectedHistoryId={selectedHistoryId} setSelectedHistoryId={value=>{if(value!==selectedHistoryId && prepareScriptSelection()){setSelectedHistoryId(value);setSelectedSnapshotId('');}}} selectedSnapshots={snapshots} selectedSnapshotId={selectedSnapshotId} setSelectedSnapshotId={value=>{if(value!==selectedSnapshotId && prepareScriptSelection())setSelectedSnapshotId(value);}} text={pastedText} setText={setPastedText} title={pastedTitle} setTitle={setPastedTitle} /><div className='flex flex-wrap gap-2'>{source === 'history' && <Button size='sm' onClick={loadHistory}>加载历史脚本</Button>}<Button size='sm' variant='primary' disabled={(source === 'text' ? !pastedText.trim() : !selectedHistoryId)} onClick={createProject}>保存口播项目</Button></div></fieldset></section>
+      {tab === 'setup' && <ReferenceAssetsPanel nativeAudio referenceAudioId={referenceAudio?.id} onRenameRecording={renameRecording} onImportMedia={importMedia} onExtractVoice={extractVoice} onPreviewMedia={previewReferenceMedia} assets={assets} busy={!!busy} inFlight={inFlight} configured={completeConfigured || configured} sceneGroup={sceneGroup} setSceneGroup={setSceneGroup} recording={recording} recordingMs={recordingMs} enrolled={enrolled} voice={voice} onRefreshVoice={refreshVoice} onRecoverVoice={recoverVoice} onFiles={importImages} onRemove={removeAsset} onRecord={() => { if (recording) void stopRecording(); else startRecording(); }} onEnroll={enrollVoice} voicePreview={voiceAudition} onVoicePreview={previewVoice} onNext={() => setTab('shots')} />}
+      {tab === 'shots' && <div className='mx-auto max-w-5xl space-y-4'><section className='rounded-lg border bg-card p-4 md:p-5'><div className='mb-3 flex flex-wrap items-center justify-between gap-3'><h2 className='font-semibold'>选择历史脚本或粘贴口播内容</h2><span className='text-xs text-muted-foreground'>填写需要讲述的完整台词</span></div><fieldset disabled={!!busy || recording || inFlight} className='min-w-0 space-y-3 disabled:opacity-60'><ScriptSourceFields source={source} setSource={value=>{if(value!==source && prepareScriptSelection())setSource(value);}} history={history} selectedHistoryId={selectedHistoryId} setSelectedHistoryId={value=>{if(value!==selectedHistoryId && prepareScriptSelection()){setSelectedHistoryId(value);setSelectedSnapshotId('');}}} selectedSnapshots={snapshots} selectedSnapshotId={selectedSnapshotId} setSelectedSnapshotId={value=>{if(value!==selectedSnapshotId && prepareScriptSelection())setSelectedSnapshotId(value);}} text={pastedText} setText={setPastedText} title={pastedTitle} setTitle={setPastedTitle} /><div className='flex flex-wrap gap-2'>{source === 'history' && <Button size='sm' onClick={loadHistory}>加载历史脚本</Button>}<Button size='sm' variant='primary' disabled={(source === 'text' ? !pastedText.trim() : !selectedHistoryId)} onClick={createProject}>保存草稿</Button></div></fieldset></section>
         {(project && dialogueProjectId===project.id || source === 'text' && pastedText.trim()) ? <section className='space-y-4 rounded-lg border bg-card p-4 md:p-5'>
-          <h2 className='font-semibold'>{project?.title || pastedTitle || '新建本人出镜任务'} · 整片原生口播</h2>
-          {project && dialogueProjectId===project.id && project.task && <p role='status' className='text-sm text-muted-foreground'>{project?.task.mode==='single-pass'?'本项目已启动，修改内容请保存为新项目，避免覆盖已有结果。':'历史逐镜任务仅保留查看与分别保存，不会自动补做或拼接。请在上方新建项目使用整片模式。'}</p>}
+          <h2 className='font-semibold'>{project?.title || pastedTitle || '新建数字人任务'} · 视频设置</h2>
+          {project && dialogueProjectId===project.id && project.task && <p role='status' className='text-sm text-muted-foreground'>{project?.task.mode==='single-pass'?'任务已提交，修改内容请新建任务。':'这是旧版任务，可查看并分别保存视频。制作新视频请新建任务。'}</p>}
           <form onSubmit={event=>{event.preventDefault();saveFullDialogue();}} className='space-y-2'>
             <label htmlFor='reference-full-dialogue' className='block text-sm font-medium'>完整台词（可直接编辑）</label>
             <textarea id='reference-full-dialogue' aria-label='数字人完整台词' aria-describedby='reference-dialogue-help' value={project && dialogueProjectId===project.id ? dialogueDraft : pastedText} onChange={event=>project && dialogueProjectId===project.id ? setDialogueDraft(event.target.value) : setPastedText(event.target.value)} readOnly={dialogueLocked} disabled={!!busy} maxLength={10000} rows={10} className='min-h-56 w-full rounded-md border bg-background p-3 text-sm leading-relaxed read-only:bg-muted'/>
-            <div className='flex flex-wrap items-center justify-between gap-2'><p id='reference-dialogue-help' role='status' className='text-xs text-muted-foreground'>{dialogueLocked?'此任务已提交，原台词只读。请新建任务后编辑。':dialogueDirty?'修改将在生成前自动保存。':'可直接编辑；切换页签不会丢失草稿。'} {(project && dialogueProjectId===project.id ? dialogueDraft : pastedText).length}/10000</p>
+            <div className='flex flex-wrap items-center justify-between gap-2'><p id='reference-dialogue-help' role='status' className='text-xs text-muted-foreground'>{dialogueLocked?'台词已锁定。':dialogueDirty?'修改将在生成前自动保存。':''} {(project && dialogueProjectId===project.id ? dialogueDraft : pastedText).length}/10000</p>
             {project && !dialogueLocked && <Button size='sm' type='submit' disabled={!!busy||!dialogueDirty||!dialogueDraft.trim()||dialogueDraft.length>10000}>保存台词</Button>}</div>
           </form>
           <fieldset disabled={!!busy||inFlight||Boolean(project?.task)} className='flex flex-wrap gap-4 disabled:opacity-60'>
             <label className='text-sm'>整片画幅<select aria-label='整片画幅' value={settings.aspectRatio} onChange={event=>setSettings(s=>({...s,aspectRatio:event.target.value as ReferenceProjectSettings['aspectRatio']}))} className='ml-2 rounded-md border bg-background px-3 py-2'>{!capabilities.aspectRatios.includes(settings.aspectRatio) && <option value={settings.aspectRatio} disabled>{settings.aspectRatio}（当前模型不支持）</option>}{capabilities.aspectRatios.map(value=><option key={value} value={value}>{value}</option>)}</select></label>
-            <label className='text-sm'>模型档位<select aria-label='模型分辨率' value={settings.resolution} onChange={event=>setSettings(s=>({...s,resolution:event.target.value as ReferenceProjectSettings['resolution']}))} className='ml-2 rounded-md border bg-background px-3 py-2'>{!capabilities.resolutions.includes(settings.resolution) && <option value={settings.resolution} disabled>{settings.resolution}（当前模型不支持）</option>}{capabilities.resolutions.map(value=><option key={value} value={value}>{value}</option>)}</select></label>
+            <label className='text-sm'>清晰度<select aria-label='模型分辨率' value={settings.resolution} onChange={event=>setSettings(s=>({...s,resolution:event.target.value as ReferenceProjectSettings['resolution']}))} className='ml-2 rounded-md border bg-background px-3 py-2'>{!capabilities.resolutions.includes(settings.resolution) && <option value={settings.resolution} disabled>{settings.resolution}（当前模型不支持）</option>}{capabilities.resolutions.map(value=><option key={value} value={value}>{value}</option>)}</select></label>
             <label className='text-sm'>口播语速<select aria-label='口播语速' value={settings.speechRate ?? 'normal'} onChange={event=>setSettings(s=>({...s,speechRate:event.target.value as ReferenceSpeechRate}))} className='ml-2 rounded-md border bg-background px-3 py-2'>{(['slow','normal','fast'] as const).map(rate=><option key={rate} value={rate}>{SPEECH_RATE_LABELS[rate]}</option>)}</select></label>
             <label className='text-sm'>整片时长<select aria-label='整片时长' aria-describedby='reference-narration-timing' value={settings.durationMode==='manual'?settings.durationSec??-1:-1} onChange={event=>setSettings(s=>({...s,durationMode:event.target.value==='-1'?'auto':'manual',durationSec:Number(event.target.value)}))} className='ml-2 rounded-md border bg-background px-3 py-2'><option value={-1}>模型智能时长</option>{Array.from({length:44},(_,i)=>i+2).map(seconds=><option key={seconds} value={seconds}>{seconds}秒</option>)}</select></label>
-            <label className='text-sm'>参考声音<select aria-label='整片参考声音' value={referenceAudio?.id||''} onChange={event=>setReferenceAudioId(event.target.value)} className='ml-2 max-w-72 rounded-md border bg-background px-3 py-2'><option value='' disabled>请选择 WAV / MP3 录样</option>{referenceRecordings.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+            <label className='text-sm'>音色<select aria-label='整片参考声音' value={referenceAudio?.id||''} onChange={event=>selectReferenceAudio(event.target.value)} className='ml-2 max-w-72 rounded-md border bg-background px-3 py-2'><option value='' disabled>请选择已保存音色</option>{referenceRecordings.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
           </fieldset>
-          <p id='reference-narration-timing' aria-label='台词时长预估' aria-live='polite' className='mt-2 text-xs leading-relaxed text-muted-foreground'>{dialogueLocked?'本任务已提交，继续使用原时长与提示词；如需按新规则估算，请新建任务。':narrationTiming.speechUnits?<>预计口播约 {narrationTiming.estimatedSpeechSec} 秒，建议视频 {narrationTiming.recommendedDurationSec} 秒（仅估算，非实测朗读）。</>:'填写台词后按所选语速估算视频时长。'}</p>
-          <label className='mt-3 flex items-center gap-2 text-sm'><input aria-label='字幕开关' type='checkbox' checked={settings.subtitles !== false} onChange={event=>setSettings(s=>({...s,subtitles:event.target.checked}))}/>字幕开关</label>{settings.subtitles !== false && <label className='mt-2 block text-sm'>原生字幕重点词<textarea aria-label='原生字幕重点词' value={subtitleKeywordsText} onChange={event=>setSubtitleKeywordsText(event.target.value)} className='mt-1 min-h-20 w-full rounded-md border bg-background p-2' placeholder='可选：输入台词中确实出现的重点词'/></label>}
+          <p id='reference-narration-timing' aria-label='台词时长预估' aria-live='polite' className='mt-2 text-xs leading-relaxed text-muted-foreground'>{dialogueLocked?'使用本任务保存的时长。':narrationTiming.speechUnits?<>预计口播约 {narrationTiming.estimatedSpeechSec} 秒，建议视频 {narrationTiming.recommendedDurationSec} 秒（估算）。</>:'填写台词后按所选语速估算视频时长。'}</p>
+          <label className='mt-3 flex items-center gap-2 text-sm'><input aria-label='字幕开关' type='checkbox' checked={settings.subtitles !== false} onChange={event=>setSettings(s=>({...s,subtitles:event.target.checked}))}/>字幕开关</label>{settings.subtitles !== false && <label className='mt-2 block text-sm'>字幕重点词<textarea aria-label='字幕重点词' value={subtitleKeywordsText} onChange={event=>setSubtitleKeywordsText(event.target.value)} className='mt-1 min-h-20 w-full rounded-md border bg-background p-2' placeholder='可选：输入台词中确实出现的重点词'/></label>}
           {settings.subtitles !== false && project?.plan?.nativeSubtitleKeywords?.length ? <p className='text-xs text-muted-foreground'>本次实际重点：{project?.plan.nativeSubtitleKeywords.join('、')}</p> : null}
-          {project?.plan?.promptPreview && <details><summary className='cursor-pointer text-sm'>最近一次规划的完整提示词</summary><pre className='mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded border p-3 text-xs'>{project?.plan.promptPreview}</pre></details>}
+          {project?.plan?.promptPreview && <details><summary className='cursor-pointer text-sm'>查看生成要求</summary><pre className='mt-2 max-h-64 overflow-auto whitespace-pre-wrap rounded border p-3 text-xs'>{project?.plan.promptPreview}</pre></details>}
           <div className='flex flex-wrap gap-2'><Button variant='primary' disabled={!!busy||recording||inFlight||!canGenerate||dialogueLocked} onClick={generateComplete}><WandSparkles/>一键生成完整视频</Button><Button size='sm' onClick={()=>setTab('jobs')}>查看任务与导出</Button></div>
-        </section> : <p className='rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground'>选择脚本或粘贴台词即可生成；无需预先保存项目。参考素材不是要讲的台词。</p>}
+        </section> : <p className='rounded-md border border-dashed p-8 text-center text-sm text-muted-foreground'>选择脚本或填写台词后即可继续。</p>}
 
       </div>}
       {tab === 'jobs' && <div className='mx-auto max-w-5xl space-y-4'>
         <ReferenceProjectTimeline task={project?.task}/>
         <section className='rounded-lg border bg-card p-4 md:p-5'>
           <h2 className='font-semibold'>{project?.title || '尚未创建项目'} · 完整成片</h2>
-          {project?.task?.mode==='single-pass' && typeof project.task.settings.durationSec==='number' && <p className='mt-2 text-xs text-muted-foreground'>本次请求时长：{project.task.settings.durationSec===-1?'模型智能时长':project.task.settings.durationSec+'秒'}{project.task.settings.durationMode==='narration'?' · 按台词估算，不使用样音时长':''}</p>}
+          {project?.task?.mode==='single-pass' && typeof project.task.settings.durationSec==='number' && <p className='mt-2 text-xs text-muted-foreground'>本次请求时长：{project.task.settings.durationSec===-1?'模型智能时长':project.task.settings.durationSec+'秒'}{project.task.settings.durationMode==='narration'?'':''}</p>}
           {project?.task?.settings.speechRate && <p className='mt-2 text-xs text-muted-foreground'>本次口播语速：{SPEECH_RATE_LABELS[project.task.settings.speechRate]}</p>}
           <div className='mt-3 flex flex-wrap items-center gap-2'>
             <Button size='sm' onClick={()=>setTab('shots')}>返回台词</Button>
             {project&&<Button size='sm' disabled={!!busy} onClick={()=>void run('project.status',refreshCompleteProject)}><RefreshCw/>刷新状态</Button>}
             {project?.task?.status==='running'&&<Button size='sm' disabled={!!busy} onClick={()=>controlComplete('project.pause')}>暂停任务</Button>}
-            {project?.task?.mode==='single-pass'&&project.task.status==='paused'&&project.task.resumable&&<Button size='sm' disabled={!!busy} onClick={()=>controlComplete('project.resume')}>按原授权核查并继续</Button>}
+            {project?.task?.mode==='single-pass'&&project.task.status==='paused'&&project.task.resumable&&<Button size='sm' disabled={!!busy} onClick={()=>controlComplete('project.resume')}>检查任务并继续</Button>}
             <Button size='sm' disabled={!!busy||!generatedReady} onClick={previewProject}>预览已生成视频</Button>
             <Button size='sm' variant='primary' disabled={!!busy||!generatedReady} onClick={exportProject}><Download/>保存已生成视频</Button>
 
           </div>
-          {previewUrl ? <video aria-label='完整成片预览' controls playsInline preload='metadata' src={previewUrl} onError={event=>{void reportReferenceMediaFailure('video',event.currentTarget.error?.code).then(notifyError);}} style={{aspectRatio:project?.settings?.aspectRatio==='9:16'?'9 / 16':'16 / 9'}} className='mx-auto mt-4 max-h-[70vh] w-full rounded-md border bg-black object-contain'/> : <div className='mt-4 flex min-h-56 items-center justify-center rounded-md border border-dashed bg-muted p-6 text-center text-sm text-muted-foreground'>{project?.task?.status==='succeeded'?'成片已完成，可点击预览完整成片。':'完整成片将在任务完成后显示，过程中无需逐镜操作。'}</div>}
+          {previewUrl ? <video aria-label='完整成片预览' controls playsInline preload='metadata' src={previewUrl} onError={event=>{void reportReferenceMediaFailure('video',event.currentTarget.error?.code).then(notifyError);}} style={{aspectRatio:project?.settings?.aspectRatio==='9:16'?'9 / 16':'16 / 9'}} className='mx-auto mt-4 max-h-[70vh] w-full rounded-md border bg-black object-contain'/> : <div className='mt-4 flex min-h-56 items-center justify-center rounded-md border border-dashed bg-muted p-6 text-center text-sm text-muted-foreground'>{project?.task?.status==='succeeded'?'成片已完成，可点击预览完整成片。':'视频完成后可在此预览。'}</div>}
         </section>
       </div>}
     </div>
