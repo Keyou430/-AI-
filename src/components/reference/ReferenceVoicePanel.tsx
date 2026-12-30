@@ -32,7 +32,7 @@ export function ReferenceVoicePanel(props: ReferenceVoicePanelProps) {
 
   return <section className='rounded-lg border bg-card p-4 md:p-5' aria-labelledby='reference-voice-title'>
     <h2 id='reference-voice-title' className='font-semibold'>本人音色</h2>
-    <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>建议自然朗读约 10～20 秒，保持环境安静、只录本人声音。{props.nativeAudio ? '本人出镜录样最长 45 秒。' : '当前录样最长 60 秒。'}具体录样格式与内容以所选模型要求为准。</p>
+    <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>建议自然朗读约 10～20 秒，保持环境安静、只录本人声音。</p>
     <div role='group' aria-label='录样方式' className='mt-3 flex flex-wrap gap-2'>
       {([['guided', '跟读参考文案'], ['free', '自由录制']] as const).map(([value, label]) => <button key={value} type='button' disabled={blocked} aria-pressed={mode === value} onClick={() => setMode(value)} className='rounded-md border px-3 py-2 text-sm aria-pressed:bg-foreground aria-pressed:text-card disabled:opacity-45'>{label}</button>)}
     </div>
@@ -54,16 +54,16 @@ export function ReferenceVoicePanel(props: ReferenceVoicePanelProps) {
     {props.onImportVoice && props.onExtractVoice && props.onRemoveSource && <ReferenceVoiceImport nativeAudio={props.nativeAudio} key={props.voiceSource?.id || 'no-source'} source={props.voiceSource} sources={props.voiceSources} disabled={blocked} onImport={props.onImportVoice} onExtract={props.onExtractVoice} onRemove={props.onRemoveSource} />}
     {selectedRecording?.previewUrl && <div className='mt-3'>
       <audio key={selectedRecording.id} aria-label='本人录样回听' controls preload='metadata' src={selectedRecording.previewUrl} onError={event => { void reportReferenceMediaFailure('audio', event.currentTarget.error?.code).then(notifyError); }} onPlay={() => setReviewedId(selectedRecording?.id || '')} className='w-full' />
-      <p className='mt-2 text-xs text-muted-foreground'>{props.nativeAudio?'确认录样清晰后，可选择此 WAV / MP3 作为整片参考声音。':reviewed ? '已开始回听本次录样，确认声音清晰后可登记音色。' : '请先回听本次录样，再登记音色。'}</p>
+      {!props.nativeAudio && <p className='mt-2 text-xs text-muted-foreground'>{reviewed ? '已回听本次录样。' : '请先回听本次录样。'}</p>}
     </div>}
     {props.recordingAssets?.length && props.onRemoveSource ? <div className='mt-3 space-y-2 rounded-md border p-3' aria-label='本机录样文件'>
       <p className='text-sm font-medium'>本机录样文件</p>
       {props.recordingAssets.map(asset => <div key={asset.id} className='flex min-w-0 items-center justify-between gap-2'><button type='button' className='min-w-0 flex-1 break-all text-left text-xs underline' disabled={asset.status === 'failed'} onClick={() => setSelectedRecordingId(asset.id)}>{asset.name}{asset.status === 'failed' ? '（已失效）' : asset.id === selectedRecording?.id ? '（当前回听录样）' : ' · 预览'}</button><Button size='sm' variant='ghost' disabled={blocked} aria-label={'移除录样 ' + asset.name} onClick={() => props.onRemoveSource?.(asset)}><Trash2 />移除录样</Button></div>)}
-      <p className='text-xs text-muted-foreground'>只移除软件内的录样，不删除电脑原文件或已登记音色。选中 WAV / MP3 可预览。</p>
+      <p className='text-xs text-muted-foreground'>选中 WAV / MP3 可预览。</p>
     </div> : null}
     {!props.nativeAudio && ready && <div className='mt-4 space-y-2 border-t pt-4'>
       <label htmlFor='voice-audition-text' className='block text-sm font-medium'>换句试听音色</label>
-      <p className='text-xs leading-relaxed text-muted-foreground'>建议使用录样中没说过的短句。生成试听可能收费，满意后可继续制作；不满意可重新录音并登记。登记操作会保存云端音色，试听不会修改视频脚本。</p>
+      <p className='text-xs leading-relaxed text-muted-foreground'>建议使用录样中没说过的短句。生成试听可能收费。</p>
       <textarea id='voice-audition-text' maxLength={200} value={auditionText} disabled={blocked} onChange={event => setAuditionText(event.target.value)} className='min-h-24 w-full rounded-md border bg-background p-3 text-sm disabled:opacity-60' />
       <div className='flex flex-wrap items-center justify-between gap-2'><span className='text-xs text-muted-foreground'>{auditionText.length}/200</span><Button size='sm' disabled={blocked || !props.canUseVoice || !auditionText.trim()} onClick={() => props.onPreview(auditionText.trim())}><AudioLines />生成音色试听</Button></div>
       {preview && <audio aria-label='复刻音色试听' controls preload='metadata' src={preview.previewUrl} onError={event => { void reportReferenceMediaFailure('audio', event.currentTarget.error?.code).then(notifyError); }} className='w-full' />}

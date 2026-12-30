@@ -153,19 +153,22 @@ export function ReferenceVideoView() {
       if (files.some(file => !['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > REFERENCE_IMAGE_MAX_BYTES)) throw new Error('请选择不超过 30 MiB 的 PNG、JPEG 或 WebP 图片');
       const payload = await Promise.all(files.map(async (file, index) => ({ name: file.name, type: file.type, size: file.size, data: await toBase64(file), role, sceneGroup: role === 'background' ? sceneGroup.trim() || undefined : undefined, isPrimary: role === 'portrait' && !references.some(asset => asset.isPrimary) && index === 0 })));
       const data = await callReferenceVideo<{ assets: ReferenceVideoAsset[]; project?: ReferenceVideoProject | null }>('assets.import', { files: payload, role });
-      setAssets(await hydrateAssets(data.assets)); if (data.project !== undefined) setProject(data.project); setPreviewUrl(''); setNotice(role === 'portrait' ? '人像参考图已保存。' : '其他参考图已保存，未分组图片用于所有镜头。');
+      setAssets(await hydrateAssets(data.assets)); if (data.project !== undefined) setProject(data.project); setPreviewUrl(''); setNotice(role === 'portrait' ? '人像参考图已保存。' : '其他参考图已保存。');
     });
   }
   function importMedia(kind: 'voiceSource' | 'referenceVideo') { void run('assets.media.import', async () => {
     const data = await callReferenceVideo<{canceled?: boolean}>('assets.media.import',{kind});
-    if (data.canceled) {setNotice('已取消选择，未导入或上传素材。');return;}
+    if (data.canceled) {setNotice('已取消选择。');return;}
     await syncState(); setPreviewUrl('');
-    setNotice(kind === 'voiceSource' ? '声音源已保存在本机，请选择片段并提取回听；尚未上传或登记音色。' : '参考视频已在本机校验并转换，可独立预览或移除；尚未上传到供应商。');
+    setNotice(kind === 'voiceSource' ? '声音素材已导入。' : '参考视频已导入。');
   }); }
   function extractVoice(asset: ReferenceVideoAsset, startMs: number, endMs: number) { void run('assets.voice.extract', async () => {
-    await callReferenceVideo('assets.voice.extract',{assetId:asset.id,startMs,endMs});
+    const data = await callReferenceVideo<{ asset: ReferenceVideoAsset }>('assets.voice.extract',{assetId:asset.id,startMs,endMs});
     setVoiceAudition(undefined); await syncState();
-    setNotice('已在本机提取 WAV 录样，请在下方回听后再登记音色；现有音色不会自动替换。');
+    if (!mounted.current) return;
+    // 只切换本地参考声音，不调用云端音色登记。
+    setReferenceAudioId(data.asset.id);
+    setNotice('录样已提取并设为当前参考声音。');
   }); }
   function previewReferenceMedia(asset: ReferenceVideoAsset) { void run('asset.preview', async () => {
     const data = await callReferenceVideo<{asset:ReferenceVideoAsset}>('asset.preview',{assetId:asset.id});
@@ -173,7 +176,7 @@ export function ReferenceVideoView() {
     setAssets(items => items.map(item => item.id === asset.id ? {...item,previewUrl:data.asset.previewUrl} : item));
   }); }
 
-  function removeAsset(asset: ReferenceVideoAsset) { void run('assets.remove', async () => { const data = await callReferenceVideo<{ assets: ReferenceVideoAsset[]; project?: ReferenceVideoProject | null }>('assets.remove', { assetId: asset.id }); setAssets(await hydrateAssets(data.assets)); if (data.project !== undefined) setProject(data.project); setPreviewUrl(''); setNotice('已移除软件内的素材，可重新上传同一文件。电脑原文件和已登记音色未删除；没有重新提交生成。'); }); }
+  function removeAsset(asset: ReferenceVideoAsset) { void run('assets.remove', async () => { const data = await callReferenceVideo<{ assets: ReferenceVideoAsset[]; project?: ReferenceVideoProject | null }>('assets.remove', { assetId: asset.id }); setAssets(await hydrateAssets(data.assets)); if (data.project !== undefined) setProject(data.project); setPreviewUrl(''); setNotice('素材已移除。'); }); }
 
   async function stopRecording(discard = false) {
     const context = contextRef.current, stream = streamRef.current, processor = processorRef.current;
@@ -191,7 +194,7 @@ export function ReferenceVideoView() {
       const joined = new Float32Array(length); let offset = 0; for (const chunk of samples) { joined.set(chunk, offset); offset += chunk.length; }
       const wav = encodeWav(joined, sampleRate); if (wav.size > 10 * 1024 * 1024) throw new Error('录音超过 10 MB，请缩短后重录');
       await callReferenceVideo('assets.record', { data: await toBase64(wav), durationMs: Math.min(Date.now() - startedAt.current, MAX_RECORDING_MS), mimeType: 'audio/wav', sampleRate: 16000, channels: 1 });
-      setVoiceAudition(undefined); await syncState(); setNotice('本人录样已保存，请回听后登记音色。');
+      setVoiceAudition(undefined); await syncState(); setNotice('本人录样已保存。');
     });
   }
   function startRecording() { void run('recording.start', async () => {

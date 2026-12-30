@@ -29,7 +29,7 @@ test('录音中不能切换录样模式或发起收费试听，但允许停止�
 });
 
 test('音色登记后提供不同的试听文案，可编辑但不锁定供应商',async()=>{
-  const html=await render({enrolled:true});assert.ok(html.includes(auditionText));assert.match(html,/id="voice-audition-text"/);assert.match(html,/maxLength="200"/);assert.doesNotMatch(button(html,'生成音色试听'),/ disabled=""/);assert.ok(html.includes('以所选模型要求为准'));
+  const html=await render({enrolled:true});assert.ok(html.includes(auditionText));assert.match(html,/id="voice-audition-text"/);assert.match(html,/maxLength="200"/);assert.doesNotMatch(button(html,'生成音色试听'),/ disabled=""/);assert.ok(html.includes('生成试听可能收费'));
 });
 
 test('生成的音色试听可回听，试听文本不匹配时不展示旧音频',async()=>{

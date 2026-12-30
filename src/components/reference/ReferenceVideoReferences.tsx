@@ -14,7 +14,7 @@ export function ReferenceVideoReferences(props: {
     <div className='flex flex-wrap items-center justify-between gap-3'><h2 id='reference-videos-title' className='flex items-center gap-2 font-semibold'><Video className='h-5 w-5' />独立参考视频（可选）</h2><Button size='sm' variant='secondary' disabled={props.disabled || usable.length >= 10} onClick={props.onImport}><Upload />添加参考视频</Button></div>
     <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>用于动作、运镜等视频参考。支持 MP4、MOV；最多 10 段，单段 2～45 秒，总时长不超过 45 秒，单个原文件和处理后文件均不超过 200 MiB。</p>
     <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>仅添加有权使用的素材。</p>
-    <p className='mt-2 text-xs text-muted-foreground'>已选 {usable.length}/10 段 · {seconds.toFixed(1)}/45 秒；所有分镜共用这组参考视频。修改它们只撤销已有视频结果，不会撤销音频或画面确认。</p>
+    <p className='mt-2 text-xs text-muted-foreground'>已选 {usable.length}/10 段 · {seconds.toFixed(1)}/45 秒</p>
     <div className='mt-3 grid gap-3 md:grid-cols-2'>{props.assets.map((asset,index) => <article key={asset.id} className='min-w-0 space-y-2 rounded-md border p-3'>
       <p className='break-all text-sm'>视频{index+1} · {asset.name}</p><p className='text-xs text-muted-foreground'>{((asset.durationMs||0)/1000).toFixed(1)} 秒 · {asset.hasAudio ? '含音轨，提交时一并发送' : '无音轨'}</p>
       {asset.status === 'failed' && <p role='status' className='text-xs text-amber-800'>文件已失效，可移除后重新上传。</p>}

@@ -33,7 +33,7 @@ export function ReferenceAssetsPanel(props: {
         <div className='mt-3'><AssetGallery assets={references} busy={blocked} onRemove={props.onRemove} />{!references.length && <p className='py-4 text-sm text-muted-foreground'>尚未上传背景或物品参考。</p>}</div>
       </section>
     </div>
-    <p className='text-xs text-muted-foreground'>最多 50 张，每张不超过 30 MiB。支持 PNG、JPEG、WebP；修改参考图会撤销旧画面确认与视频结果，不会自动重新收费生成。</p>
+    <p className='text-xs text-muted-foreground'>最多 50 张，每张不超过 30 MiB。支持 PNG、JPEG、WebP。</p>
     <ReferenceVideoReferences assets={props.assets.filter(asset => asset.role === 'referenceVideo')} disabled={blocked} onImport={() => props.onImportMedia('referenceVideo')} onRemove={props.onRemove} onPreview={props.onPreviewMedia} />
     <ReferenceVoicePanel nativeAudio={props.nativeAudio} voiceSource={props.assets.filter(asset => asset.role === 'voiceSource').at(-1)} voiceSources={props.assets.filter(asset => asset.role === 'voiceSource')} recordingAssets={props.assets.filter(asset => asset.role === 'recording')} onImportVoice={() => props.onImportMedia('voiceSource')} onExtractVoice={props.onExtractVoice} onRemoveSource={props.onRemove} busy={props.busy || props.inFlight} recording={props.recording} recordingMs={props.recordingMs} enrolled={props.enrolled} voice={props.voice} onRefreshVoice={props.onRefreshVoice} onRecoverVoice={props.onRecoverVoice} canUseVoice={props.configured} recordingAsset={recording} voicePreview={props.voicePreview} onRecord={props.onRecord} onEnroll={props.onEnroll} onPreview={props.onVoicePreview} />
     <Button variant='primary' disabled={props.busy || props.recording} onClick={props.onNext}>下一步：选择或粘贴脚本</Button>

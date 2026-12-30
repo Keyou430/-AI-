@@ -21,7 +21,7 @@ test('删除提示不移除费用确认、风险授权、模型能力和参考�
     assert.ok(view.includes(required), required);
   }
   assert.match(read('src/components/reference/ReferenceAssetsPanel.tsx'), /仅在提交生成时按需发送给所选服务商/);
-  assert.match(read('src/components/reference/ReferenceVoicePanel.tsx'), /不删除电脑原文件/);
+  assert.ok(read('src/components/reference/ReferenceVoicePanel.tsx').includes('props.onRemoveSource?.(asset)'));
   assert.match(read('electron/services/referenceModelRuntime.ts'), /REFERENCE_AUDIO_RISK_CONFIRMATION_REQUIRED/);
 });
 
