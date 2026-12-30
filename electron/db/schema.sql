@@ -3,6 +3,7 @@
 -- 1. 历史生成记录表（含多轮对话迭代版本历史与业务结合上下文）
 CREATE TABLE IF NOT EXISTS history_records (
   id TEXT PRIMARY KEY,
+  owner_id TEXT,
   platform TEXT NOT NULL,
   source_url TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS history_records (
 
 CREATE INDEX IF NOT EXISTS idx_history_created_at ON history_records(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_history_platform ON history_records(platform);
+CREATE INDEX IF NOT EXISTS idx_history_owner_created_at ON history_records(owner_id, created_at DESC);
 
 -- 2. Phase 3 本地知识库文档解析存储表
 CREATE TABLE IF NOT EXISTS knowledge_documents (

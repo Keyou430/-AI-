@@ -2,6 +2,14 @@ import { TRENDING_PLATFORMS, type TrendingPlatform, type IndustryProfile, type H
 import { ImageTextAssets } from './services/imageTextAssets';
 import { recoverImageTextCleanup } from './services/imageTextDeletion';
 import { ImageAssetLocationService } from './services/imageAssetLocation';
+import {callConfiguredReference} from './services/referenceCloudClient';
+import { createLocalReferenceRuntime } from './services/referenceLocalRuntime';
+import { createReferenceDiagnostics, referenceDiagnosticAction } from './services/referenceDiagnostics';
+import { createReferenceDesktopBridge, type ReferenceVideoRequest } from './services/referenceDesktopBridge';
+import { ReferenceProjectScheduler } from './services/referenceProjectScheduler';
+import { prepareReferenceMedia, extractReferenceVoice } from './services/referenceMediaImport';
+import { exportReferenceVideo, type ReferenceShot } from './services/referenceMedia';
+import { referenceHistoryItem } from './services/referenceHistoryView';
 import { registerImageTextHandlers } from './services/imageTextIpc';
 import { StorageLocationService } from './services/storageLocation';
 import { userFacingError } from './services/userFacingError';
@@ -16,9 +24,11 @@ import { ensureMacAuthBinding } from './services/macAuthSetup';
 import { RemoteAuthService } from './services/remoteAuthService';
 import type { IpcMainInvokeEvent } from 'electron';
 import path from 'path';
+import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { RuntimeLogger, installProcessErrorLogging } from './services/runtimeLogger';
 import fs from 'fs/promises';
+import { mkdirSync } from 'node:fs';
 import { parseShortVideoLink, VideoParseRequest } from './services/videoParser';
 import {
   streamGenerateScript,
@@ -43,6 +53,13 @@ import {
   analyzeProfileWithLLM,
   rankHotspotsWithLLM,
 } from './services/trendingIpc';
+
+// 保留开发测试显式指定的独立目录；常规安装与 NSIS 绑定路径使用同一个 3.0 包名。
+if (!app.commandLine.hasSwitch('user-data-dir') && path.dirname(app.getPath('userData')) === app.getPath('appData')) {
+  const location = path.join(app.getPath('appData'), 'video-remix-ai-assistant-v3');
+  mkdirSync(location, { recursive:true });
+  app.setPath('userData', location);
+}
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -125,7 +142,7 @@ function handle(channel: string, listener: (event: IpcMainInvokeEvent, payload: 
         cancelTasks(event.sender.id);
         event.sender.send('auth:required', { message });
       }
-      return { success: false, errorCode: code, error: message, errorMessage: message, message };
+      return { success: false, errorCode: code, error: message, errorMessage: message, message, ...(channel === 'ref-video:action' ? { operationId } : {}) };
     }
   });
 }
@@ -137,7 +154,7 @@ function createWindow() {
     height: 940,
     minWidth: 360,
     minHeight: 600,
-    title: '视频二创助手',
+    title: '视频二创AI助手 3.0',
     backgroundColor: '#f8fafc',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -159,8 +176,22 @@ function createWindow() {
   });
 
   const isDev = process.env.NODE_ENV === 'development';
+  // 不给外部页面、子框架或相机开放采集权限。麦克风仅在可信工作台主动录样时请求。
+  const allowedMediaUrl = (value: string) => {
+    try { const url = new URL(value); url.hash = ''; url.search = '';
+      return isDev ? url.origin === 'http://localhost:5183' : url.href === pathToFileURL(path.join(__dirname, '../dist/index.html')).href;
+    } catch { return false; }
+  };
+  const trustedWindow = mainWindow.webContents;
+  trustedWindow.session.setPermissionRequestHandler((wc, permission, decide, details) => {
+    if (permission !== 'media') { decide(false); return; }
+    const kinds = 'mediaTypes' in details ? details.mediaTypes : [];
+    decide(wc === trustedWindow && details.isMainFrame && allowedMediaUrl(details.requestingUrl) && !!kinds?.length && kinds.every(kind => kind === 'audio'));
+  });
+  trustedWindow.session.setPermissionCheckHandler((wc, permission, _origin, details) =>
+    permission === 'media' && wc === trustedWindow && details.mediaType === 'audio' && allowedMediaUrl(details.requestingUrl || wc.getURL()));
   if (isDev) {
-    mainWindow.loadURL('http://localhost:5173');
+    mainWindow.loadURL('http://localhost:5183');
   } else {
     mainWindow.loadFile(path.join(__dirname, '../dist/index.html'));
   }
@@ -287,19 +318,80 @@ handle('llm:generate-stream', async (event, payload: LLMGenerateRequest, operati
 // ============================================================================
 // [Phase 2] IPC: SQLite 历史记录保存、读取与管理
 // ============================================================================
-handle('db:history:list', async (_event, filter?: HistoryQueryFilter) => {
-  const records = await sqliteService.listRecords(filter);
+handle('db:history:list', async (event, filter?: HistoryQueryFilter) => {
+  const actor = await authService.requireUser(event.sender.id);
+  const records = await sqliteService.listOwnedVideoHistory(actor.id, filter);
   return { success: true, records };
 });
 
-handle('db:history:save', async (_event, record: DBHistoryRecord) => {
-  const saved = await sqliteService.upsertRecord(record);
+handle('db:history:get', async (event, id: string) => {
+  const actor = await authService.requireUser(event.sender.id);
+  const record = await sqliteService.getOwnedVideoHistory(actor.id, id);
+  return { success: true, record: record || null };
+});
+
+handle('db:history:save', async (event, record: DBHistoryRecord) => {
+  const actor = await authService.requireUser(event.sender.id);
+  const saved = await sqliteService.upsertOwnedVideoHistory(actor.id, record);
+  if (!saved) return { success: false, error: '历史记录不存在或不属于当前账号' };
   return { success: true, record: saved };
 });
 
-handle('db:history:delete', async (_event, id: string) => {
-  const ok = await sqliteService.deleteRecord(id);
+handle('db:history:delete', async (event, id: string) => {
+  const actor = await authService.requireUser(event.sender.id);
+  const ok = await sqliteService.deleteOwnedVideoHistory(actor.id, id);
   return { success: ok };
+});
+
+// 逐会话串行读改写同一账号的本地状态；登出或切换账号后，旧响应不得返回给新用户。
+const referenceQueues = new Map<string, Promise<unknown>>();
+let referenceProjectScheduler: ReferenceProjectScheduler | undefined;
+handle('ref-video:action', async (event, req, operationId) => {
+  const logOptions = { logger: runtimeLogger, operationId };
+  const diagnostics = createReferenceDiagnostics(logOptions);
+  const sender = event.sender.id;
+  const actor = await authService.requireUser(sender);
+  const remote = authService instanceof RemoteAuthService ? authService.referenceContext(sender, actor.id) : undefined;
+  const check = async () => { if (event.sender.isDestroyed()) throw new Error('窗口已关闭'); if (remote) remote.assertCurrent();
+    else if ((await authService.requireUser(sender)).id !== actor.id) throw new Error('登录已变更，请重新打开项目'); };
+  const execute = async (request: ReferenceVideoRequest) => {
+  const previous = referenceQueues.get(actor.id) ?? Promise.resolve();
+  const run = previous.catch(() => undefined).then(async () => {
+    await check();
+    const referenceRoot = path.join(storageLocation.get().directory, 'reference-video-v3');
+    const runtime = createLocalReferenceRuntime({ dataDirectory: path.join(referenceRoot, 'model-runtime'), ownerId: actor.id,
+      forbiddenOrigins: remote ? [remote.authority] : [], assertCurrent: check, signal: remote?.signal, ...logOptions });
+    const bridge = createReferenceDesktopBridge({root:referenceRoot, ...logOptions,
+      listHistory:async (owner, search) => (await sqliteService.listOwnedVideoHistory(owner, {search})).map(referenceHistoryItem),
+      getHistory:async (owner, id) => { const row = await sqliteService.getOwnedVideoHistory(owner,id); return row ? referenceHistoryItem(row) : undefined; },
+      cloud:async (owner, input) => {
+        if (owner !== actor.id) throw new AuthError('AUTH_REQUIRED', '登录账号已变更');
+        // 凭据只在主进程解密，由本机直连所选供应商，不发送至鉴权服务器。
+        return callConfiguredReference(runtime.call, input, localProviders.referenceRouting());
+      }, assertCurrent:check,
+      media: { prepare:prepareReferenceMedia, extractVoice:extractReferenceVoice, choose:async kind => {
+        if (!mainWindow) throw new Error('窗口尚未就绪');
+        const result = await dialog.showOpenDialog(mainWindow,{title:kind === 'voiceSource' ? '导入录音或 MP4 提取本人声音' : '添加独立参考视频',properties:kind === 'voiceSource' ? ['openFile'] : ['openFile','multiSelections'],filters:[{name:kind === 'voiceSource' ? '声音源' : '参考视频',extensions:kind === 'voiceSource' ? ['wav','mp3','m4a','mp4'] : ['mp4','mov']}]});
+        await check(); return result.canceled ? undefined : result.filePaths;
+      } },
+      chooseExport:async () => { if (!mainWindow) return undefined; const result=await dialog.showSaveDialog(mainWindow,{title:'保存已生成视频',defaultPath:'已生成视频.mp4',filters:[{name:'MP4 视频',extensions:['mp4']}]}); await check(); return result.canceled ? undefined : result.filePath; },
+      chooseExportDirectory:async () => { if(!mainWindow)return undefined;const result=await dialog.showOpenDialog(mainWindow,{title:'分别保存已生成的视频（不拼接）',properties:['openDirectory','createDirectory']});await check();return result.canceled?undefined:result.filePaths[0]; },
+      exportVideo:async (shots, outputPath, options) => { await check(); try { const media=await exportReferenceVideo({shots:shots as ReferenceShot[],outputPath,...options}); return {outputPath:media.outputPath}; } catch (error) { diagnostics.failure('reference.media.failed', referenceDiagnosticAction(request?.op), error, 'REFERENCE_MEDIA_ERROR'); throw error; } },
+    });
+    const result = await bridge.run(actor.id,request); await check(); return result;
+  });
+  referenceQueues.set(actor.id,run);
+  try {return await run;} finally {if(referenceQueues.get(actor.id)===run)referenceQueues.delete(actor.id);}
+  };
+  const result=await execute(req);
+  const project=(result.data as {project?: {id:string;task?:{status:string;mode?:string}}}|undefined)?.project;
+  const scheduler=referenceProjectScheduler ||= new ReferenceProjectScheduler();
+  if(req?.op==='project.pause')scheduler.stop(actor.id);
+  if(project?.task?.status==='running' && project.task.mode==='single-pass')scheduler.ensure(actor.id,async()=>{
+    const next=await execute({op:'project.advance',projectId:project.id});
+    return next.success===true && (next.data as {project?:{task?:{status:string;mode?:string}}}|undefined)?.project?.task?.status==='running';
+  });
+  return result;
 });
 
 handle('storage:get', () => ({ success: true, location: storageLocation.get() }));
@@ -314,8 +406,9 @@ handle('storage:choose', async () => {
   return { success: true, location: storageLocation.schedule(result.filePaths[0]) };
 });
 
-handle('db:history:info', async () => {
-  const info = await sqliteService.getDatabaseInfo();
+handle('db:history:info', async (event) => {
+  const actor = await authService.requireUser(event.sender.id);
+  const info = await sqliteService.getDatabaseInfo(actor.id);
   return { success: true, info };
 });
 
@@ -501,9 +594,15 @@ handle('runtime:open-log-folder', async () => {
   if (error) throw new Error('无法打开运行日志目录');
   return { success: true };
 });
-handle('runtime:report-error', (_event, payload) => {
+handle('runtime:report-error', (_event, payload, operationId) => {
   if (payload?.kind !== 'error' && payload?.kind !== 'unhandled-rejection') {
     throw new Error('异常类型无效');
+  }
+  if (payload.referenceOperation !== undefined) {
+    const mediaCode = payload.mediaErrorCode;
+    const errorCode = Number.isInteger(mediaCode) && mediaCode >= 1 && mediaCode <= 4 ? 'MEDIA_ERR_' + mediaCode : 'REFERENCE_UI_ERROR';
+    runtimeLogger.write('error', 'reference.renderer.failed', { operationId, kind: referenceDiagnosticAction(payload.referenceOperation), errorCode, error: payload });
+    return { success: true, operationId };
   }
   runtimeLogger.write('error', 'renderer.' + payload.kind, { error: payload });
   return { success: true };

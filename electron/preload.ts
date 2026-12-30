@@ -18,6 +18,7 @@ export interface StreamErrorEvent {
 }
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  referenceVideo: (request: { op: string; [key: string]: unknown }) => ipcRenderer.invoke('ref-video:action', request),
   getStorageLocation: () => ipcRenderer.invoke('storage:get'),
   chooseStorageLocation: () => ipcRenderer.invoke('storage:choose'),
   getProviderSettings: () => ipcRenderer.invoke('providers:get'),
@@ -27,7 +28,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   testProviderModule: (input: unknown) => ipcRenderer.invoke('providers:test-module', input),
   getAuthStatus: () => ipcRenderer.invoke('auth:status'),
   openLogFolder: () => ipcRenderer.invoke('runtime:open-log-folder'),
-  reportRuntimeError: (payload: { kind: 'error' | 'unhandled-rejection'; name?: string; stack?: string }) =>
+  reportRuntimeError: (payload: { kind: 'error' | 'unhandled-rejection'; name?: string; stack?: string; referenceOperation?: string; mediaErrorCode?: number }) =>
     ipcRenderer.invoke('runtime:report-error', payload),
   setupAdmin: (input: { password: string; displayName: string }) => ipcRenderer.invoke('auth:setup', input),
   login: (input: { username: string; password: string }) => ipcRenderer.invoke('auth:login', input),
@@ -108,3 +109,4 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('llm:stream-error', listener);
   },
 });
+

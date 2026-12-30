@@ -124,7 +124,7 @@ export function createLocalReferenceRuntime(options: LocalReferenceRuntimeOption
       }
       const result = await service.execute(options.ownerId, input, routing);
       await assertCurrent();
-      if (!result.success) throw new AuthError(result.error.code, result.error.message);
+      if (!result.success) throw Object.assign(new AuthError(result.error.code, result.error.message), result.error.providerFailure ? {providerFailure:result.error.providerFailure} : {});
       const data = { ...result.data };
       if (typeof data.content === 'string' && data.content.startsWith('local-reference:')) data.content = media.resolve(options.ownerId, data.content);
       if (input.op === 'capabilities') { data.execution = 'local'; data.storage = 'local'; }

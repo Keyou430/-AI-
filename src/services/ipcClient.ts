@@ -32,7 +32,7 @@ declare global {
       testProviderModule: (input: ProviderModuleInput & { rawInput?: string }) => Promise<ProviderTestResult>;
       getAuthStatus: () => Promise<{ needsSetup: boolean; user: AuthUser | null; mode?: 'local' | 'remote' }>;
       openLogFolder: () => Promise<{ success: boolean; error?: string }>;
-      reportRuntimeError: (payload: { kind: 'error' | 'unhandled-rejection'; name?: string; stack?: string }) => Promise<{ success: boolean }>;
+      reportRuntimeError: (payload: { kind: 'error' | 'unhandled-rejection'; name?: string; stack?: string; referenceOperation?: string; mediaErrorCode?: number }) => Promise<{ success: boolean; operationId?: string }>;
       setupAdmin: (input: { password: string; displayName: string }) => Promise<AuthResult>;
       login: (input: { username: string; password: string }) => Promise<AuthResult>;
       logout: () => Promise<AuthResult>;
@@ -93,6 +93,7 @@ declare global {
       analyzeProfileWithLLM: (payload: { docSnippets: string[]; keywords: string[] }) => Promise<{ success: boolean; profile?: IndustryProfile; error?: string; errorCode?: string }>;
       rankHotspotsWithLLM: (payload: { profile: IndustryProfile; candidates: HotspotItem[] }) => Promise<{ success: boolean; ranked?: HotspotItem[]; error?: string; errorCode?: string }>;
       openExternal: (url: string) => Promise<{ success: boolean; error?: string }>;
+      referenceVideo: (request: import('../types/referenceVideo').ReferenceVideoRequest) => Promise<import('../types/referenceVideo').ReferenceVideoResponse>;
 
       onStreamChunk: (
         cb: (data: { requestId: string; chunk: string }) => void
@@ -517,3 +518,4 @@ export async function openExternalClient(url: string): Promise<boolean> {
     return false;
   }
 }
+

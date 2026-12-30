@@ -3,6 +3,9 @@ import path from 'node:path';
 import { AuthError } from './authError';
 import type { ProviderModule, ProviderSettings, ProviderSettingsInput } from './providerTypes';
 import { IMAGE_PRESETS, imageConfig, imageEndpointUrl, PROVIDER_MODULE_FIELDS } from './providerConfig';
+import {prepareReference,publicReference,referenceKey,REFERENCE_ROLES} from './referenceProviderConfig';
+import {referenceProfileId} from './referenceProviderRouting';
+import type {ReferenceRouting} from './referenceProviderTypes';
 import { normalizeVideoParserOptions } from './videoParserConfig';
 
 interface SecretStorage {
@@ -42,6 +45,7 @@ export class LocalProviderService {
       ...(config.linkDigestMaxCredits !== undefined ? { linkDigestMaxCredits: config.linkDigestMaxCredits } : {}),
       ...(() => { const image = imageConfig(config); return { imageProtocol: image.imageProtocol, imageEndpoint: image.imageEndpoint, imageModel: image.imageModel, imageKeyConfigured: !!image.imageApiKey }; })(),
       agnesModel: config.agnesModel || 'agnes-image-2.5-flash', agnesKeyConfigured: !!config.agnesApiKey,
+      ...(config.reference ? {reference:publicReference(config.reference,config)} : {}),
       llmKeyConfigured: !!config.llmApiKey, videoKeyConfigured: !!config.videoParserApiKey };
   }
   reset(): ProviderSettings {
@@ -55,7 +59,7 @@ export class LocalProviderService {
       throw new AuthError('INVALID_CONFIG', '接口模块无效');
     }
     const secretField = module === 'llm' ? 'llmApiKey' : module === 'image' ? 'imageApiKey' : 'videoParserApiKey';
-    const patch: Partial<ProviderSettingsInput> = { [secretField]: '' };
+    const patch: Partial<ProviderSettingsInput> = module === 'reference' ? {} : { [secretField]: '' };
     for (const field of PROVIDER_MODULE_FIELDS[module]) {
       if (Object.prototype.hasOwnProperty.call(input, field)) Object.assign(patch, { [field]: input[field] });
     }
@@ -131,6 +135,8 @@ export class LocalProviderService {
         ? '模型配置不完整：填写模型密钥时，须同时填写模型接口地址和模型名称'
         : '内容提取配置不完整：使用自定义厂商时，须填写内容提取接口完整地址');
     }
+    const reference = input.reference ?? previous.reference;
+    if (reference) {try {next.reference = prepareReference(reference,previous.reference,next)} catch(error) {throw new AuthError('INVALID_CONFIG', error instanceof Error ? error.message : '本人出镜配置无效')}}
     if (legacyImage) next.imageApiKey = next.agnesApiKey;
     if (next.imageProtocol === 'agnes') { next.agnesApiKey = next.imageApiKey; next.agnesModel = next.imageModel; }
     return next;
@@ -141,8 +147,27 @@ export class LocalProviderService {
     fs.writeFileSync(temporary, this.storage.encryptString(JSON.stringify(next)), { mode: 0o600 });
     fs.renameSync(temporary, this.file);
   }
+  /** 路由快照和密钥与原设置一起加密。修改当前模型不覆写已经发单的绑定。 */
+  referenceRouting(config = this.read()): ReferenceRouting | undefined {
+    if (!config.reference) return undefined;
+    const profiles = {...(config as ProviderSettingsInput & {referenceProfiles?: ReferenceRouting['profiles']}).referenceProfiles};
+    const active = {voice:'',frame:'',video:''};
+    for (const role of REFERENCE_ROLES) {
+      const value=config.reference[role];let apiKey='';try {apiKey=referenceKey(role,config.reference,config)}catch{}
+      if (!value.endpoint || !apiKey) continue;
+      const profile={role,protocol:value.protocol,endpoint:value.endpoint,model:value.model,apiKey};
+      const id=referenceProfileId(profile);profiles[id]=profile;active[role]=id;
+    }
+    if (Object.keys(profiles).length>64) throw new AuthError('INVALID_CONFIG','历史模型绑定超过 64 项，请先完成旧任务并导出，再清理接口配置');
+    return {active,profiles};
+  }
   private persist(next: ProviderSettingsInput): ProviderSettings {
-    this.write(next);
+    const previous=this.read();
+    const oldProfiles=this.referenceRouting(previous)?.profiles;
+    const current=this.referenceRouting(next)?.profiles;
+    const profiles={...oldProfiles,...current};
+    if(Object.keys(profiles).length>64)throw new AuthError('INVALID_CONFIG','模型绑定归档已满，请先处理旧任务');
+    this.write({...next,...(Object.keys(profiles).length ? {referenceProfiles:profiles} : {})} as ProviderSettingsInput);
     return this.publicSettings();
   }
 }

@@ -236,10 +236,11 @@ app.on('browser-window-created', (_event, window) => {
       await waitFor(window, 'document.querySelector("[role=tabpanel] pre")?.textContent === "记录B独立脚本"');
       // 模拟数据库写入失败，确认界面保留生成结果、显示失败原因并解除忙碌状态。
       const { LocalSQLiteManager } = require(path.join(applicationPath,'dist-electron','db','sqliteService.js'));
-      const originalUpsert = LocalSQLiteManager.prototype.upsertRecord;
-      LocalSQLiteManager.prototype.upsertRecord = async function (record) {
+      // 正式 IPC 使用账号隔离的写入入口；故障注入也必须覆盖同一条路径。
+      const originalUpsert = LocalSQLiteManager.prototype.upsertOwnedVideoHistory;
+      LocalSQLiteManager.prototype.upsertOwnedVideoHistory = async function (ownerId, record) {
         if (record.id === otherRecord.id) throw new Error('测试磁盘空间不足');
-        return originalUpsert.call(this,record);
+        return originalUpsert.call(this,ownerId,record);
       };
       try {
         await refine('验证保存失败时保留生成结果');
@@ -247,7 +248,7 @@ app.on('browser-window-created', (_event, window) => {
         await waitFor(window, 'Boolean(document.querySelector("[data-testid=extract-video]:not(:disabled)"))');
         assert.equal((await call('listHistoryFromDB')).records.find(record => record.id === otherRecord.id).rawGeneratedScript,otherRecord.rawGeneratedScript);
         await waitFor(window, 'document.querySelector("[role=tabpanel] pre")?.textContent.includes("验证保存失败时保留生成结果")');
-      } finally { LocalSQLiteManager.prototype.upsertRecord = originalUpsert; }
+      } finally { LocalSQLiteManager.prototype.upsertOwnedVideoHistory = originalUpsert; }
       // 图文通过正式提取／策划／生图适配器；仅在隔离验收进程替换供应商响应，不调用商业接口。
       const beforeImageFetch = globalThis.fetch;
       const beforeDialog = dialog.showOpenDialog;
@@ -789,17 +790,17 @@ app.on('browser-window-created', (_event, window) => {
       // 历史删除只在确认后提交；取消、关闭和失败都保留数据。
       const deleteRecord = {...history.records[0], id:randomUUID(), title:'删除确认验收记录'};
       assert.equal((await call('saveHistoryToDB',deleteRecord)).success,true);
-      const originalDelete = LocalSQLiteManager.prototype.deleteRecord;
+      const originalDelete = LocalSQLiteManager.prototype.deleteOwnedVideoHistory;
       let deleteCalls = 0;
       let deleteMode = 'fail';
       let releaseDelete;
-      LocalSQLiteManager.prototype.deleteRecord = async function (id) {
+      LocalSQLiteManager.prototype.deleteOwnedVideoHistory = async function (ownerId, id) {
         if (id === deleteRecord.id) {
           deleteCalls++;
           if (deleteMode === 'fail') throw new Error('测试数据库暂时不可写');
           await new Promise(resolve => { releaseDelete = resolve; });
         }
-        return originalDelete.call(this,id);
+        return originalDelete.call(this,ownerId,id);
       };
       try {
         window.setSize(1440,900);
@@ -846,6 +847,12 @@ app.on('browser-window-created', (_event, window) => {
         await window.webContents.executeJavaScript('{const button=Array.from(document.querySelectorAll("[role=dialog] button")).find(button=>button.textContent.trim()==="确认删除");button.click();button.click();}');
         await waitFor(window,'document.querySelector("[role=dialog]")?.textContent.includes("正在删除…")');
         await waitFor(window,'Array.from(document.querySelectorAll("[role=dialog] button")).every(button=>button.disabled)');
+        // 界面先进入pending，IPC仍需异步鉴权；等待数据库桩实际接收后再检查防双击。
+        const deleteDeadline = Date.now() + 20000;
+        while (deleteCalls < 2 || !releaseDelete) {
+          if (Date.now() > deleteDeadline) throw new Error('删除IPC未在预期时间内到达数据库桩');
+          await new Promise(resolve => setTimeout(resolve,20));
+        }
         assert.equal(deleteCalls,2);
         assert.ok(releaseDelete);
         window.webContents.sendInputEvent({type:'keyDown',keyCode:'Escape'});
@@ -856,7 +863,7 @@ app.on('browser-window-created', (_event, window) => {
         const remaining = await call('listHistoryFromDB');
         assert.deepEqual(remaining.records.map(record=>record.id).sort(),history.records.map(record=>record.id).sort());
         assert.equal(deleteCalls,2);
-      } finally { LocalSQLiteManager.prototype.deleteRecord = originalDelete; }
+      } finally { LocalSQLiteManager.prototype.deleteOwnedVideoHistory = originalDelete; }
       await call('logout');
       assert.equal((await call('listHistoryFromDB')).errorCode,'AUTH_REQUIRED');
       assert.equal((await call('login',{username:'smoke_member',password})).success,true);

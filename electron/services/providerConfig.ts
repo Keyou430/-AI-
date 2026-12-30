@@ -8,6 +8,7 @@ export const IMAGE_PRESETS = {
 } as const;
 export const DEEPSEEK_PRESET = { llmBaseUrl: 'https://api.deepseek.com', llmModel: 'deepseek-flash' };
 export const PROVIDER_MODULE_FIELDS: Record<ProviderModule, readonly (keyof ProviderSettingsInput)[]> = {
+  reference: ['reference'],
   llm: ['llmBaseUrl', 'llmModel', 'llmApiKey'],
   extraction: ['videoParserEndpoint', 'videoParserApiKey', 'videoParserProvider', 'videoParserOptions', 'linkDigestMaxCredits'],
   image: ['imageProtocol', 'imageEndpoint', 'imageModel', 'imageApiKey'],

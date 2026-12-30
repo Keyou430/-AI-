@@ -65,5 +65,6 @@ test('全部本人出镜播放器和参考图均接入加载失败日志', async
     };
     visit(source);
   }
-  assert.equal(count, 8);
+  // 任务区按需求移除逐镜播放器，所有剩余媒体仍须逐一检查错误处理器。
+  assert.equal(count, 7);
 });

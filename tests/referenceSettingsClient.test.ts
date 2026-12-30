@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {referenceProfileId,validateReferenceRouting} from '../electron/services/referenceProviderRouting';
+import {callConfiguredReference} from '../electron/services/referenceCloudClient';
+import type {ReferenceRouting,ResolvedReferenceModel} from '../electron/services/referenceProviderTypes';
+const p:ResolvedReferenceModel={role:'video',protocol:'reference-v1',endpoint:'https://custom.example/proxy',model:'arbitrary-model',apiKey:'sample-secret'};
+const id=referenceProfileId(p);const routing:ReferenceRouting={active:{voice:'',frame:'',video:id},profiles:{[id]:p}};
+test('校验路由不限制品牌，拒绝篡改指纹、能力与危险URL',()=>{assert.equal(validateReferenceRouting(routing).active.video,id);assert.throws(()=>validateReferenceRouting({...routing,profiles:{[id]:{...p,model:'tampered'}}}));assert.throws(()=>validateReferenceRouting({...routing,active:{...routing.active,voice:id}}));for(const value of [null,{},[],{...routing,profiles:{[id]:{...p,endpoint:'http://localhost'}}}])assert.throws(()=>validateReferenceRouting(value));assert.notEqual(referenceProfileId({...p,apiKey:'another'}),id)});
+test('新设置先验证服务能力，旧服务端不得误发收费请求',async()=>{const calls:unknown[]=[];await assert.rejects(callConfiguredReference(async req=>{calls.push(req);return {providers:{wan:true}}},{op:'shot.submit',costConfirmed:true},routing),/升级/);assert.equal(calls.length,1);assert.equal((calls[0] as any).op,'capabilities')});
+test('兼容旧env模式，启用新配置后每次携带当前及历史绑定',async()=>{const calls:any[]=[];const call=async(req:Record<string,unknown>)=>{calls.push(req);return {routingVersion:1,ok:true}};await callConfiguredReference(call,{op:'asset.get'});assert.equal(calls[0].referenceRouting,undefined);const result=await callConfiguredReference(call,{op:'capabilities'},routing);assert.equal(result.routingVersion,1);assert.equal(calls.length,2);await callConfiguredReference(call,{op:'shot.poll',shotId:'test'},routing);assert.equal(calls.length,4);assert.equal(calls[3].referenceRouting.active.video,id);assert.equal(calls[3].shotId,'test')});

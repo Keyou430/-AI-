@@ -21,15 +21,15 @@ test('录样默认跟读参考文案，同时保留自由录制入口且不当�
 });
 
 test('新录样必须先回听才能登记，没有录样或配置时登记不可用',async()=>{
-  assert.match(button(await render(),'登记音色'),/disabled/);const html=await render({recordingAsset});assert.match(html,/本人录样回听/);assert.match(button(html,'登记音色'),/disabled/);assert.ok(html.includes('请先回听本次录样'));assert.match(button(await render({recordingAsset,canUseVoice:false}),'登记音色'),/disabled/);
+  assert.match(button(await render(),'登记音色'),/ disabled=""/);const html=await render({recordingAsset});assert.match(html,/本人录样回听/);assert.match(button(html,'登记音色'),/ disabled=""/);assert.ok(html.includes('请先回听本次录样'));assert.match(button(await render({recordingAsset,canUseVoice:false}),'登记音色'),/ disabled=""/);
 });
 
 test('录音中不能切换录样模式或发起收费试听，但允许停止录音',async()=>{
-  const html=await render({recording:true,enrolled:true});assert.match(button(html,'跟读参考文案'),/disabled/);assert.match(button(html,'自由录制'),/disabled/);assert.doesNotMatch(button(html,'停止录音'),/disabled/);assert.match(button(html,'生成音色试听'),/disabled/);
+  const html=await render({recording:true,enrolled:true});assert.match(button(html,'跟读参考文案'),/ disabled=""/);assert.match(button(html,'自由录制'),/ disabled=""/);assert.doesNotMatch(button(html,'停止录音'),/ disabled=""/);assert.match(button(html,'生成音色试听'),/ disabled=""/);
 });
 
 test('音色登记后提供不同的试听文案，可编辑但不锁定供应商',async()=>{
-  const html=await render({enrolled:true});assert.ok(html.includes(auditionText));assert.match(html,/id="voice-audition-text"/);assert.match(html,/maxLength="200"/);assert.doesNotMatch(button(html,'生成音色试听'),/disabled/);assert.ok(html.includes('以所选模型要求为准'));
+  const html=await render({enrolled:true});assert.ok(html.includes(auditionText));assert.match(html,/id="voice-audition-text"/);assert.match(html,/maxLength="200"/);assert.doesNotMatch(button(html,'生成音色试听'),/ disabled=""/);assert.ok(html.includes('以所选模型要求为准'));
 });
 
 test('生成的音色试听可回听，试听文本不匹配时不展示旧音频',async()=>{
@@ -37,7 +37,7 @@ test('生成的音色试听可回听，试听文本不匹配时不展示旧音�
 });
 
 test('重新录制使用明确按钮，忙碌时不能重复登记或试听',async()=>{
-  const html=await render({recordingAsset,enrolled:true,busy:true});assert.ok(html.includes('重新录音'));assert.match(button(html,'登记音色'),/disabled/);assert.match(button(html,'生成音色试听'),/disabled/);
+  const html=await render({recordingAsset,enrolled:true,busy:true});assert.ok(html.includes('重新录音'));assert.match(button(html,'登记音色'),/ disabled=""/);assert.match(button(html,'生成音色试听'),/ disabled=""/);
 });
 
 test('换句试听沿用当前音色与费用确认，不把录样文案写入最终脚本',async()=>{

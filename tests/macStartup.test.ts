@@ -25,6 +25,7 @@ async function bootstrap(options: { platform?: string; packaged?: boolean; bindi
   class FakeWindow extends EventEmitter {
     webContents = Object.assign(new EventEmitter(), {
       id: windows.length + 1, setWindowOpenHandler() {}, isDestroyed: () => false,
+      session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {} },
     });
     constructor(_config: unknown) { super(); windows.push(this); calls.push('window'); }
     isMinimized() { return false; }
@@ -37,6 +38,7 @@ async function bootstrap(options: { platform?: string; packaged?: boolean; bindi
   }
   const app = {
     isPackaged: options.packaged ?? true,
+    commandLine: { hasSwitch: () => false },
     getPath: () => path.join(directory, 'isolated-test-data'), getVersion: () => 'test',
     whenReady: () => ({ then(callback: () => Promise<void>) { startup = Promise.resolve().then(callback); return startup; } }),
     requestSingleInstanceLock: () => true,

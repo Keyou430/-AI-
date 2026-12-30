@@ -133,11 +133,47 @@ test('全部镜头采用后本地合成预览并导出，预览与下载不重�
   } finally { await f.close(); }
 });
 
-test('移除参考图片同步更新分组并撤销画面，不能删除他人素材或录音', async () => {
+test('移除参考图撤销画面，允许移除本机录样但保护他人和生成素材', async () => {
   const f = await fixture(); try {
     const ids = await f.prepared(); const before = await f.run({ op: 'state' }); const image = before.assets.find((a: any) => a.role === 'portrait');
     const removed = await f.run({ op: 'assets.remove', assetId: image.id }); assert.ok(!removed.assets.some((a: any) => a.id === image.id)); assert.notEqual(removed.project.shots[0].framePrepared, true);
-    const audio = before.assets.find((a: any) => a.type === 'audio/wav'); const denied = await f.bridge.run('owner', { op: 'assets.remove', assetId: audio.id }); assert.equal(denied.success, false);
+    const recording = before.assets.find((a: any) => a.role === 'recording');
+    assert.equal((await f.bridge.run('other-owner', { op: 'assets.remove', assetId: recording.id })).success, false);
+    const removedRecording = await f.run({ op: 'assets.remove', assetId: recording.id }); assert.ok(!removedRecording.assets.some((a: any) => a.id === recording.id));
+    const generatedAudio = before.assets.find((a: any) => a.type === 'audio/wav' && a.role !== 'recording');
+    assert.equal((await f.bridge.run('owner', { op: 'assets.remove', assetId: generatedAudio.id })).success, false);
     const submitted = await f.bridge.run('owner', { op: 'shot.submit', ...ids, requestId: 'stale', costConfirmed: true, riskConfirmed: true }); assert.equal(submitted.success, false);
+  } finally { await f.close(); }
+});
+
+
+test('远端同意必须同步持久化，避免界面已同意但本地拒绝建项目', async () => {
+  const f = await fixture(); try {
+    const state = await f.run({ op: 'state' }); assert.equal(state.consent.likeness, true); assert.equal(state.consent.voice, true);
+    const project = await f.run({ op: 'project.create', source: 'text', content: '远端同意恢复后的口播。' }); assert.equal(project.project.shots[0].dialogue, '远端同意恢复后的口播。');
+    const restarted = createReferenceDesktopBridge({ ...f.deps, cloud: undefined });
+    const saved = await restarted.run('owner', { op: 'state' }); assert.equal((saved.data as any).consent.likeness, true);
+  } finally { await f.close(); }
+});
+
+test('远端明确撤回不能被本地旧同意覆盖，刷新后禁止继续生成', async () => {
+  const f = await fixture(); try {
+    await f.consent(); const cloud = f.deps.cloud!;
+    f.deps.cloud = async (owner, request) => request.op === 'consent.get' ? { portrait: { granted: false }, voice: { granted: true } } : cloud(owner, request);
+    const state = await f.run({ op: 'state' }); assert.equal(state.consent.likeness, false);
+    const denied = await f.bridge.run('owner', { op: 'project.create', source: 'text', content: '不得继续生成。' }); assert.equal(denied.success, false);
+  } finally { await f.close(); }
+});
+
+test('本地撤回即使云端失败也保持生效，只有重新明确同意才能解除', async () => {
+  const f = await fixture(); try {
+    await f.consent(); const cloud = f.deps.cloud!;
+    f.deps.cloud = async (owner, request) => { if (request.op === 'consent.set' && request.granted === false) throw new Error('isolated-offline-revoke'); return cloud(owner, request); };
+    const revoke = await f.bridge.run('owner', { op: 'consent', kind: 'likeness', granted: false }); assert.equal(revoke.success, false);
+    const restarted = createReferenceDesktopBridge(f.deps);
+    const state = await restarted.run('owner', { op: 'state' }); assert.equal((state.data as any).consent.likeness, false);
+    const denied = await restarted.run('owner', { op: 'project.create', source: 'text', content: '撤回未同步也不应生成。' }); assert.equal(denied.success, false);
+    const grant = await restarted.run('owner', { op: 'consent', kind: 'likeness', granted: true }); assert.equal(grant.success, true);
+    const restored = await restarted.run('owner', { op: 'state' }); assert.equal((restored.data as any).consent.likeness, true);
   } finally { await f.close(); }
 });

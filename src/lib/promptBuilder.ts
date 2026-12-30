@@ -101,7 +101,7 @@ export function buildUserPrompt(input: BuildPromptInput): string {
       ? [`原素材关键词（来自原帖标签）：${getSourceKeywords(videoInfo).join('、')}`] : []),
     ``,
     `================ 二、本公司主营业务与关键词约束 ================`,
-    `4. 本公司主营业务概述：${companyBusinessProfile || (videoInfo.sourceHotspot ? '未配置；仅使用已提供的行业标签与知识库，不猜测公司业务' : '精品冷萃咖啡液与办公室便携冲调饮品')}`,
+    `4. 本公司主营业务概述：${companyBusinessProfile.trim() || '未配置；仅使用已提供的业务关键词、行业标签与企业知识库，不猜测公司业务或补入其他行业产品'}`,
     `5. 必须自然植入的核心业务/产品词：${brandWords.length > 0 ? brandWords.join('、') : '无特殊指定'}`,
     `6. 推荐融合的目标客群痛点与转化卖点词：${jargonWords.length > 0 ? jargonWords.join('、') : '无特殊指定'}`,
     `7. 严禁出现的违禁词：${[...forbiddenWords, '字幕'].join('、')}`,

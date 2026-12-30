@@ -1,16 +1,42 @@
 import net from 'node:net';
-import type { ReferenceProvider } from './referenceModelRuntime';
+import { AuthError } from './authError';
+import { providerFailureFromResponse, providerFailureMessage, type ReferenceProviderFailure } from './referenceProviderFailure';
+import { uploadReferenceS2VInputs, uploadReferenceVideos, validateReferenceVideoDataUrls } from './referenceVideoUpload';
+import type { ReferenceProvider, ReferenceVoiceEnrollmentInput, ReferenceVoiceSynthesisResult } from './referenceModelRuntime';
 import type { ReferenceProtocol, ResolvedReferenceModel } from './referenceProviderTypes';
 
 export type ReferenceProviderProfile = ResolvedReferenceModel;
 type FetchLike = typeof fetch;
+
+const PROVIDER_RESPONSE_MESSAGES = {
+  PROVIDER_HTTP_ERROR: '供应商接口返回了失败状态',
+  PROVIDER_RESPONSE_NOT_JSON: '供应商未返回可解析的 JSON 数据',
+  PROVIDER_RESPONSE_INVALID: '供应商返回的数据结构不符合接口协议',
+  PROVIDER_BUSINESS_ERROR: '供应商返回了业务错误，未确认生成成功',
+  PROVIDER_AUDIO_URL_MISSING: '供应商未返回可用的音频下载地址',
+  PROVIDER_AUDIO_URL_INVALID: '供应商返回的音频地址格式无效',
+  PROVIDER_AUDIO_URL_INSECURE: '供应商返回了非 HTTPS 音频地址，已阻止不安全下载',
+  PROVIDER_AUDIO_HOST_REJECTED: '供应商返回的音频下载域名不在受信任列表，已阻止下载',
+  PROVIDER_AUDIO_URL_UNSAFE: '供应商返回的音频地址含有不安全内容，已阻止下载',
+  PROVIDER_AUDIO_STREAM_INCOMPLETE: '供应商音频流未完整结束，未保存残缺录音',
+  PROVIDER_AUDIO_STREAM_INVALID: '供应商音频流内容无效，未保存不可播放的录音',
+  PROVIDER_AUDIO_TOO_LARGE: '供应商返回的音频超过 50 MB 限制',
+} as const;
+
+// 只携带本地定义的错误分类，不能把上游正文、密钥或签名链接写进日志和界面。
+export class ReferenceProviderResponseError extends Error {
+  constructor(readonly code: keyof typeof PROVIDER_RESPONSE_MESSAGES, readonly status?: number, readonly providerFailure?: ReferenceProviderFailure) {
+    super(providerFailure ? providerFailureMessage(providerFailure) : PROVIDER_RESPONSE_MESSAGES[code]);
+  }
+}
 
 export interface AdaptedReferenceProvider extends ReferenceProvider {
   readonly profile: ReferenceProviderProfile;
   readonly profileId?: string;
   readonly protocol: ReferenceProtocol;
   readonly endpointOrigin: string;
-  generateFrame?(input: { imageDataUrls: string[]; prompt: string }): Promise<string>;
+  queryVoiceDetails(providerId: string): Promise<{ status: 'OK' | 'DEPLOYING' | 'UNDEPLOYED'; targetModel: string }>;
+  generateFrame?(input: { imageDataUrls: string[]; prompt: string; aspectRatio?: '9:16'|'16:9' }): Promise<string>;
 }
 
 const DASH_SCOPE_ASSET_HOST = /^(?:dashscope-[a-z0-9-]+\.oss-(?:accelerate|cn-[a-z0-9-]+)\.aliyuncs\.com|dashscope-result-[a-z0-9-]+\.oss-cn-[a-z0-9-]+\.aliyuncs\.com)$/i;
@@ -76,6 +102,132 @@ function outputOf(value: Record<string, unknown>): Record<string, unknown> {
   return value.output && typeof value.output === 'object' && !Array.isArray(value.output) ? value.output as Record<string, unknown> : {};
 }
 
+async function readProviderJson(response: Response, trustedNative = false, redactValues: readonly string[] = []): Promise<Record<string, unknown>> {
+  const context={redactValues,requestId:response.headers.get('x-request-id')||response.headers.get('x-dashscope-request-id')};
+  const value: unknown = await response.json().catch((error: unknown) => {
+    if (error instanceof Error && error.name === 'AbortError') throw error;
+    throw new ReferenceProviderResponseError(response.ok ? 'PROVIDER_RESPONSE_NOT_JSON' : 'PROVIDER_HTTP_ERROR', response.status, response.ok?undefined:providerFailureFromResponse(response.status,{},trustedNative,context));
+  });
+  if (!response.ok) throw new ReferenceProviderResponseError('PROVIDER_HTTP_ERROR', response.status, providerFailureFromResponse(response.status, value, trustedNative,context));
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ReferenceProviderResponseError('PROVIDER_RESPONSE_INVALID', response.status);
+  return value as Record<string, unknown>;
+}
+
+function voiceResultFromJson(response: Record<string, unknown>): ReferenceVoiceSynthesisResult {
+  if (typeof response.code === 'string' && response.code.trim()) throw new ReferenceProviderResponseError('PROVIDER_BUSINESS_ERROR');
+  const audio = outputOf(response).audio;
+  const assetUrl = audio && typeof audio === 'object' ? (audio as Record<string, unknown>).url : undefined;
+  if (typeof assetUrl !== 'string' || !assetUrl.trim()) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_URL_MISSING');
+  if (!approvedDashScopeAsset(assetUrl)) {
+    let url: URL;
+    try { url = new URL(assetUrl); } catch { throw new ReferenceProviderResponseError('PROVIDER_AUDIO_URL_INVALID'); }
+    if (url.protocol !== 'https:') throw new ReferenceProviderResponseError('PROVIDER_AUDIO_URL_INSECURE');
+    if (url.username || url.password || url.hash) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_URL_UNSAFE');
+    throw new ReferenceProviderResponseError('PROVIDER_AUDIO_HOST_REJECTED');
+  }
+  return { assetUrl };
+}
+
+async function readVoiceStream(response: Response): Promise<ReferenceVoiceSynthesisResult> {
+  if (!response.body) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_STREAM_INCOMPLETE');
+  const maxBytes = 50 * 1024 * 1024;
+  // Base64 约增加三分之一体积；事件缓冲和累计音频同时设上限。
+  const maxEventChars = Math.ceil(maxBytes / 3) * 4 + 64 * 1024;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  const chunks: Buffer[] = [];
+  let bytes = 0, pending = '', eventType = '', eventChars = 0;
+  let dataLines: string[] = [];
+  let complete = false, resultUrl: unknown;
+  const dispatch = () => {
+    const raw = dataLines.join(String.fromCharCode(10));
+    const type = eventType;
+    dataLines = []; eventType = ''; eventChars = 0;
+    if (!raw || raw === '[DONE]') return;
+    let value: unknown;
+    try { value = JSON.parse(raw); } catch { throw new ReferenceProviderResponseError('PROVIDER_RESPONSE_NOT_JSON', response.status); }
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ReferenceProviderResponseError('PROVIDER_RESPONSE_INVALID', response.status);
+    const record = value as Record<string, unknown>;
+    if (type === 'error' || (typeof record.code === 'string' && record.code.trim())) throw new ReferenceProviderResponseError('PROVIDER_BUSINESS_ERROR');
+    const output = outputOf(record);
+    const audio = output.audio && typeof output.audio === 'object' ? output.audio as Record<string, unknown> : {};
+    const encoded = audio.data;
+    if (encoded !== undefined && typeof encoded !== 'string') throw new ReferenceProviderResponseError('PROVIDER_AUDIO_STREAM_INVALID');
+    if (typeof encoded === 'string' && encoded) {
+      if (encoded.length > Math.ceil(maxBytes / 3) * 4) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_TOO_LARGE');
+      if (encoded.length % 4 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_STREAM_INVALID');
+      const chunk = Buffer.from(encoded, 'base64'); bytes += chunk.length;
+      if (bytes > maxBytes) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_TOO_LARGE');
+      chunks.push(chunk);
+    }
+    if (output.finish_reason === 'stop') { complete = true; resultUrl = audio.url; }
+  };
+  const receiveLine = (line: string) => {
+    if (!line) { dispatch(); return; }
+    if (line.startsWith(':')) return;
+    const separator = line.indexOf(':');
+    const field = separator < 0 ? line : line.slice(0, separator);
+    const value = separator < 0 ? '' : line.slice(separator + 1).replace(/^ /, '');
+    if (field === 'event') eventType = value;
+    if (field === 'data') {
+      eventChars += value.length;
+      if (eventChars > maxEventChars) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_TOO_LARGE');
+      dataLines.push(value);
+    }
+  };
+  // SSE 事件和 UTF-8 字符都可能跨网络包；只有明确 stop 后才采用完整音频。
+  const consume = (text: string, eof = false) => {
+    pending += text;
+    while (!complete) {
+      const cr = pending.indexOf(String.fromCharCode(13)), lf = pending.indexOf(String.fromCharCode(10));
+      const end = cr < 0 ? lf : lf < 0 ? cr : Math.min(cr, lf);
+      if (end < 0 || (!eof && end === pending.length - 1 && pending.charCodeAt(end) === 13)) break;
+      const line = pending.slice(0, end);
+      const width = pending.charCodeAt(end) === 13 && pending.charCodeAt(end + 1) === 10 ? 2 : 1;
+      pending = pending.slice(end + width); receiveLine(line);
+    }
+    if (pending.length + eventChars > maxEventChars) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_TOO_LARGE');
+    if (eof && !complete) { if (pending) { receiveLine(pending); pending = ''; } dispatch(); }
+  };
+  try {
+    while (!complete) {
+      const next = await reader.read();
+      if (next.done) { consume(decoder.decode(), true); break; }
+      consume(decoder.decode(next.value, { stream: true }));
+    }
+    if (!complete) throw new ReferenceProviderResponseError('PROVIDER_AUDIO_STREAM_INCOMPLETE');
+    if (!bytes) return voiceResultFromJson({ output: { audio: { url: resultUrl } } });
+    const audio = Buffer.concat(chunks, bytes);
+    if (audio.length < 44 || audio.toString('ascii', 0, 4) !== 'RIFF' || audio.toString('ascii', 8, 12) !== 'WAVE') throw new ReferenceProviderResponseError('PROVIDER_AUDIO_STREAM_INVALID');
+    return { audioDataUrl: 'data:audio/wav;base64,' + audio.toString('base64') };
+  } finally {
+    // 清理流不能覆盖原始结果，更不能因此重发已经提交的收费请求。
+    await reader.cancel().catch(() => undefined);
+  }
+}
+
+export async function synthesizeDashScopeVoice(endpoint: string, apiKey: string, input: { model: string; providerId: string; text: string }, fetchImpl: FetchLike = fetch): Promise<ReferenceVoiceSynthesisResult> {
+  const response = await fetchImpl(endpointUrl(endpoint, '/api/v1/services/audio/tts/SpeechSynthesizer'), {
+    method: 'POST', redirect: 'error',
+    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json', 'X-DashScope-SSE': 'enable' },
+    body: JSON.stringify({ model: input.model, input: { text: input.text, voice: input.providerId, format: 'wav', sample_rate: 24000 } }),
+  });
+  if (!response.ok || (response.headers.get('content-type') || '').split(';', 1)[0].trim().toLowerCase() !== 'text/event-stream') return voiceResultFromJson(await readProviderJson(response,false,[apiKey,input.text]));
+  return readVoiceStream(response);
+}
+
+export function validateNativeSingleVideoProfile(profile: {protocol: string; endpoint: string}): void {
+  if(profile.protocol !== 'dashscope-happywan') throw new AuthError('SINGLE_VIDEO_PROTOCOL_REQUIRED','原生整片仅支持HappyWan，不会切换模型；本次未提交生成');
+  const message='HappyWan基础地址校验未通过：请使用真实业务空间与地域的专属Endpoint根地址或/api/v1；本次未提交生成，不会自动改写配置';
+  let endpoint: URL;
+  try { endpoint=new URL(profile.endpoint); }
+  catch { throw new AuthError('INVALID_HAPPYWAN_ENDPOINT',message); }
+  // 官方的WorkspaceId是完整DNS标签，真实业务空间通常为ws-开头，不能写死成workspace-。
+  const officialHost=/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.][a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?[.]maas[.]aliyuncs[.]com$/i;
+  if(!isAllowedReferenceEndpoint(profile.endpoint) || !officialHost.test(endpoint.hostname) || !['','/','/api/v1','/api/v1/'].includes(endpoint.pathname) || endpoint.port)
+    throw new AuthError('INVALID_HAPPYWAN_ENDPOINT',message);
+}
+
 export function createReferenceProvider(profile: ReferenceProviderProfile, fetchImpl: FetchLike = fetch): AdaptedReferenceProvider {
   if (!isAllowedReferenceEndpoint(profile.endpoint)) throw new Error('reference endpoint must be a public HTTPS URL');
   return new ReferenceProviderAdapter(profile, fetchImpl);
@@ -101,9 +253,12 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
       headers: { Authorization: `Bearer ${this.profile.apiKey}`, ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
       body: body ? JSON.stringify(body) : undefined,
     });
-    const value: unknown = await response.json().catch(() => ({}));
-    if (!response.ok || !value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`provider-http-${response.status}`);
-    return value as Record<string, unknown>;
+    const endpoint=new URL(this.profile.endpoint);
+    // 业务空间专属域名同属官方原生接口；严格限定主机边界，避免把相似网关误判为官方。
+    const trustedNative=this.profile.protocol!=='reference-v1' && endpoint.protocol==='https:' && !endpoint.port && (['dashscope.aliyuncs.com','dashscope-intl.aliyuncs.com','dashscope-us.aliyuncs.com','dashscope-pre.aliyuncs.com','maas.aliyuncs.com'].includes(endpoint.hostname) || /^ws-[a-z0-9]+[.](?:cn-beijing|ap-southeast-1|cn-hongkong|ap-northeast-1|eu-central-1)[.]maas[.]aliyuncs[.]com$/.test(endpoint.hostname));
+    const input=body?.input && typeof body.input==='object'?body.input as Record<string,unknown>:{};
+    const privateText=[this.profile.apiKey,body?.prompt,body?.text,input.prompt,input.text].filter((value):value is string=>typeof value==='string' && !!value);
+    return readProviderJson(response, trustedNative,privateText);
   }
 
   private async gateway(op: string, input: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -112,16 +267,19 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
     return response.data && typeof response.data === 'object' && !Array.isArray(response.data) ? response.data as Record<string, unknown> : {};
   }
 
-  async enrollVoice(input: { model: string; audioUrl: string; prefix: string }) {
+  async enrollVoice(input: ReferenceVoiceEnrollmentInput) {
     if (this.profile.protocol === 'reference-v1') {
       const data = await this.gateway('voice.enroll', { audioUrl: input.audioUrl, prefix: input.prefix });
-      return { providerId: text(data.voiceId ?? data.providerId, 'voice-id'), status: voiceStatus(data.status, true) };
+      const providerId = text(data.voiceId ?? data.providerId, 'voice-id');
+      await input.onCreated?.(providerId);
+      return { providerId, status: voiceStatus(data.status, true) };
     }
     if (this.profile.protocol !== 'dashscope-cosyvoice') throw new Error('unsupported-provider-operation');
     const response = await this.request('/api/v1/services/audio/tts/customization', {
       model: 'voice-enrollment', input: { action: 'create_voice', target_model: input.model, audio: input.audioUrl, prefix: input.prefix },
     });
     const providerId = text(outputOf(response).voice_id, 'voice-id');
+    await input.onCreated?.(providerId);
     return { providerId, status: await this.queryVoice(providerId) };
   }
 
@@ -133,6 +291,13 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
     if (this.profile.protocol !== 'dashscope-cosyvoice') throw new Error('unsupported-provider-operation');
     const detail = await this.request('/api/v1/services/audio/tts/customization', { model: 'voice-enrollment', input: { action: 'query_voice', voice_id: providerId } });
     return voiceStatus(outputOf(detail).status);
+  }
+
+  async queryVoiceDetails(providerId: string) {
+    if (this.profile.protocol !== 'dashscope-cosyvoice') throw new Error('unsupported-provider-operation');
+    const detail = await this.request('/api/v1/services/audio/tts/customization', { model: 'voice-enrollment', input: { action: 'query_voice', voice_id: providerId } });
+    const output = outputOf(detail);
+    return { status: voiceStatus(output.status), targetModel: text(output.target_model, 'voice-target-model') };
   }
 
   async deleteVoice(providerId: string): Promise<void> {
@@ -147,41 +312,58 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
       return { assetUrl: text(data.assetUrl ?? data.contentURL, 'audio-url') };
     }
     if (this.profile.protocol !== 'dashscope-cosyvoice') throw new Error('unsupported-provider-operation');
-    const response = await this.request('/api/v1/services/audio/tts/SpeechSynthesizer', { model: input.model, input: { text: input.text, voice: input.providerId, format: 'wav', sample_rate: 24000 } });
-    const assetUrl = outputOf(response).audio && typeof outputOf(response).audio === 'object' ? (outputOf(response).audio as Record<string, unknown>).url : undefined;
-    if (!approvedDashScopeAsset(assetUrl)) throw new Error('provider-missing-audio-url');
-    return { assetUrl };
+    return synthesizeDashScopeVoice(this.profile.endpoint, this.profile.apiKey, input, this.fetchImpl);
   }
 
-  async generateFrame(input: { imageDataUrls: string[]; prompt: string }): Promise<string> {
+  async generateFrame(input: { imageDataUrls: string[]; prompt: string; aspectRatio?: '9:16'|'16:9' }): Promise<string> {
     if (this.profile.protocol === 'reference-v1') {
       const data = await this.gateway('shot.frame', { imageDataUrls: input.imageDataUrls, prompt: input.prompt });
       return text(data.contentURL ?? data.assetUrl, 'frame-url');
     }
     if (this.profile.protocol !== 'dashscope-image') throw new Error('unsupported-provider-operation');
     const { generateReferenceFrame } = await import('./referenceFrame');
-    return generateReferenceFrame({ imageDataUrls: input.imageDataUrls, prompt: input.prompt, apiKey: this.profile.apiKey, baseUrl: this.profile.endpoint, model: this.profile.model }, { fetch: this.fetchImpl });
+    return generateReferenceFrame({ imageDataUrls: input.imageDataUrls, prompt: input.prompt, ...(input.aspectRatio ? {aspectRatio:input.aspectRatio} : {}), apiKey: this.profile.apiKey, baseUrl: this.profile.endpoint, model: this.profile.model }, { fetch: this.fetchImpl });
   }
 
-  async submitShot(input: { imageUrl: string; audioUrl: string; resolution: '480P' | '720P'; riskConfirmed?: boolean }) {
+  async submitShot(input: { imageUrl: string; audioUrl: string; resolution: '480P' | '720P'; aspectRatio?: '9:16' | '16:9'; durationSec?: number; riskConfirmed?: boolean; nativeAudio?: boolean; referenceImageDataUrls?: string[]; referenceVideoDataUrls?: string[]; prompt?: string }) {
+    if(input.nativeAudio) {
+      validateNativeSingleVideoProfile(this.profile);
+      if(!Number.isInteger(input.durationSec) || input.durationSec !== -1 && (input.durationSec! < 2 || input.durationSec! > 45)) throw new Error('整片时长必须为-1或2～45秒整数');
+      if(!input.prompt?.trim() || input.prompt.length > 25000) throw new Error('整片提示词无效');
+      if((input.referenceImageDataUrls?.length || 0) > 49) throw new Error('参考图总数超过50张');
+    }
+    const referenceVideoDataUrls = validateReferenceVideoDataUrls(input.referenceVideoDataUrls);
+    if (referenceVideoDataUrls.length && this.profile.protocol !== 'dashscope-happywan') throw Object.assign(new Error('当前视频协议尚未适配参考视频，请移除参考视频或明确选择已适配协议；不会自动忽略或更换供应商。'), {code:'REFERENCE_VIDEO_UNSUPPORTED'});
     if (this.profile.protocol === 'reference-v1') {
       const data = await this.gateway('shot.submit', { imageUrl: input.imageUrl, audioUrl: input.audioUrl, resolution: input.resolution });
       return { taskId: text(data.taskId, 'task-id') };
     }
     if (this.profile.protocol === 'dashscope-happywan') {
       if (input.riskConfirmed !== true) throw new Error('reference-audio-risk-confirmation-required');
+      const videoUrls = await uploadReferenceVideos(referenceVideoDataUrls, () => this.request('/api/v1/uploads?action=getPolicy&model='+encodeURIComponent(this.profile.model)), this.fetchImpl);
       const response = await this.request('/api/v1/services/aigc/video-generation/video-synthesis', {
         model: this.profile.model,
-        input: { media: [{ type: 'reference_image', url: input.imageUrl }, { type: 'reference_audio', url: input.audioUrl }] },
-        parameters: { reference_task_type: 'reference', audio: true, resolution: input.resolution },
-      }, { 'X-DashScope-Async': 'enable' });
+        input: { ...(input.prompt ? {prompt:input.prompt} : {}), media: [{ type: 'reference_image', url: input.imageUrl }, { type: 'reference_audio', url: input.audioUrl }, ...(input.nativeAudio ? input.referenceImageDataUrls || [] : []).map(url=>({type:'reference_image',url})), ...videoUrls.map(url => ({type:'reference_video',url}))] },
+        parameters: { reference_task_type: 'reference', audio: true, ...(input.nativeAudio ? {watermark:false} : {}), resolution: input.resolution, ...(input.aspectRatio ? {ratio:input.aspectRatio} : {}), ...(input.durationSec ? {duration:input.nativeAudio?input.durationSec:Math.max(2,Math.ceil(input.durationSec))} : {}) },
+      }, { 'X-DashScope-Async': 'enable', ...(videoUrls.length ? {'X-DashScope-OssResourceResolve':'enable'} : {}) });
       return { taskId: text(outputOf(response).task_id, 'task-id') };
     }
     if (this.profile.protocol !== 'dashscope-wan-s2v') throw new Error('unsupported-provider-operation');
+    const media = await uploadReferenceS2VInputs(input, () => this.request('/api/v1/uploads?action=getPolicy&model=' + encodeURIComponent(this.profile.model)), this.fetchImpl);
     const response = await this.request('/api/v1/services/aigc/image2video/video-synthesis', {
-      model: this.profile.model, input: { image_url: input.imageUrl, audio_url: input.audioUrl }, parameters: { resolution: input.resolution },
-    }, { 'X-DashScope-Async': 'enable' });
+      model: this.profile.model, input: { image_url: media.imageUrl, audio_url: media.audioUrl }, parameters: { resolution: input.resolution },
+    }, { 'X-DashScope-Async': 'enable', ...(media.ossResourceResolve ? { 'X-DashScope-OssResourceResolve': 'enable' } : {}) });
     return { taskId: text(outputOf(response).task_id, 'task-id') };
+  }
+
+  async inspectShot(taskId: string) {
+    if(!['dashscope-happywan','dashscope-wan-s2v'].includes(this.profile.protocol))throw new Error('当前协议不支持原任务只读核验');
+    const response=await this.request('/api/v1/tasks/'+encodeURIComponent(taskId));
+    const output=outputOf(response);
+    if(output.task_id!==taskId || !['PENDING','RUNNING','SUCCEEDED','FAILED','CANCELED'].includes(String(output.task_status)))throw new Error('供应商未确认该任务存在，原绑定保持不变');
+    // 官方查询并不保证返回model；如有返回必须匹配，其余输入由用户在供应商后台明确核对。
+    if(response.model!==undefined && response.model!==this.profile.model)throw new Error('原供应商任务模型不匹配');
+    return {taskId,status:['FAILED','CANCELED'].includes(String(output.task_status))?'failed' as const:'pending' as const};
   }
 
   async pollShot(taskId: string) {
@@ -199,6 +381,7 @@ class ReferenceProviderAdapter implements AdaptedReferenceProvider {
       if (!approvedDashScopeAsset(assetUrl)) throw new Error('provider-missing-video-url');
       return { status: 'succeeded' as const, assetUrl };
     }
+    if (output.task_status === 'UNKNOWN') return { status: 'failed' as const, errorCode: 'PROVIDER_TASK_UNKNOWN', message: '供应商任务不存在或状态未知，请核对原任务及地域；不会自动重新生成。' };
     if (output.task_status === 'FAILED' || output.task_status === 'CANCELED') return { status: 'failed' as const };
     if (output.task_status === 'PENDING' || output.task_status === 'RUNNING') return { status: 'pending' as const };
     throw new Error('provider-unknown-task-status');

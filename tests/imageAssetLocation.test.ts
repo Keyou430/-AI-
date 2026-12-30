@@ -27,14 +27,14 @@ test('素材独立目录下次启动迁移，保留原图，可返回跟随数�
 });
 test('素材迁移目标被占用时保持原地址；独立素材不随数据库搬迁',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'image-location-conflict-'));const data=path.join(root,'data'),target=path.join(root,'target'),newData=path.join(root,'new-data');
-  await fs.mkdir(data);await fs.mkdir(target);await fs.mkdir(newData);let db=new LocalSQLiteManager(data);
+  await fs.mkdir(data);await fs.mkdir(target);await fs.mkdir(newData);const db=new LocalSQLiteManager(data);let dbClosed=false;
   try{
-    await db.ensureInitialized();db.close();const service=new ImageAssetLocationService(root);await new ImageTextAssets(data).save(pngBytes);
+    await db.ensureInitialized();db.close();dbClosed=true;const service=new ImageAssetLocationService(root);await new ImageTextAssets(data).save(pngBytes);
     service.schedule(target,data);await new ImageTextAssets(target).save(pngBytes);service.activatePending(data);
     assert.equal(service.root(data),data);assert.match(service.get(data).migrationError!,/已有/);
     const storage=new StorageLocationService(data,false);storage.schedule(newData);assert.equal(storage.activatePending(),realpathSync(newData));
     assert.equal((await fs.readdir(data)).includes('image-text-assets'),true);assert.equal((await fs.readdir(newData)).includes('image-text-assets'),false);
-  }finally{db.close();assert.equal(path.dirname(root),os.tmpdir());await fs.rm(root,{recursive:true,force:true});}
+  }finally{if(!dbClosed)db.close();assert.equal(path.dirname(root),os.tmpdir());await fs.rm(root,{recursive:true,force:true});}
 });
 test('整条历史删除清理所有版本与参考图，跨记录共用素材保留；删除失败回滚',async()=>{
   const root=await fs.mkdtemp(path.join(os.tmpdir(),'image-delete-'));const assets=new ImageTextAssets(root);const db=new LocalSQLiteManager(root);

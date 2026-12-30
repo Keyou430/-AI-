@@ -135,6 +135,7 @@ CREATE TABLE IF NOT EXISTS users (
 
 CREATE TABLE IF NOT EXISTS history_records (
   id TEXT PRIMARY KEY,
+  owner_id TEXT,
   platform TEXT NOT NULL,
   source_url TEXT NOT NULL,
   title TEXT NOT NULL,
@@ -151,6 +152,7 @@ CREATE TABLE IF NOT EXISTS history_records (
 );
 CREATE INDEX IF NOT EXISTS idx_history_created_at ON history_records(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_history_platform ON history_records(platform);
+CREATE INDEX IF NOT EXISTS idx_history_owner_created_at ON history_records(owner_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS image_text_page_versions (
   id TEXT PRIMARY KEY,
@@ -305,6 +307,9 @@ export class LocalSQLiteManager {
       }
       try { this.nativeDb.exec('ALTER TABLE history_records ADD COLUMN source_content_json TEXT'); }
       catch { /* column already exists */ }
+      try { this.nativeDb.exec('ALTER TABLE history_records ADD COLUMN owner_id TEXT'); }
+      catch { /* column already exists */ }
+      this.nativeDb.exec('CREATE INDEX IF NOT EXISTS idx_history_owner_created_at ON history_records(owner_id, created_at DESC)');
       this.engine = 'better-sqlite3';
     } catch (error) {
       this.onEngineFallback?.(error);
@@ -332,6 +337,9 @@ export class LocalSQLiteManager {
       }
       try { this.wasmDb.run('ALTER TABLE history_records ADD COLUMN source_content_json TEXT'); }
       catch { /* column already exists */ }
+      try { this.wasmDb.run('ALTER TABLE history_records ADD COLUMN owner_id TEXT'); }
+      catch { /* column already exists */ }
+      this.wasmDb.run('CREATE INDEX IF NOT EXISTS idx_history_owner_created_at ON history_records(owner_id, created_at DESC)');
       this.engine = 'sqlite3-wasm';
       this.flushWasmToDisk();
     }
@@ -538,15 +546,94 @@ export class LocalSQLiteManager {
     return [];
   }
 
+  /** 返回当前账号的历史；owner_id 为 NULL 的旧记录永远不会被自动认领。 */
+  public async listOwnedVideoHistory(ownerId: string, filter?: HistoryQueryFilter): Promise<DBHistoryRecord[]> {
+    await this.ensureInitialized();
+    if (!ownerId.trim()) return [];
+    const search = filter?.search?.trim() || '';
+    const platform = filter?.platform && filter.platform !== 'all' ? filter.platform : null;
+    const conditions = ['owner_id = ?'];
+    const params: any[] = [ownerId];
+    if (platform) { conditions.push('platform = ?'); params.push(platform); }
+    if (search) {
+      conditions.push('(title LIKE ? OR original_transcript LIKE ? OR raw_generated_script LIKE ?)');
+      const pattern = `%${search}%`;
+      params.push(pattern, pattern, pattern);
+    }
+    return this.readHistoryRows(
+      `SELECT * FROM history_records WHERE ${conditions.join(' AND ')} ORDER BY created_at DESC`,
+      params,
+    );
+  }
+
+  public async getOwnedVideoHistory(ownerId: string, id: string): Promise<DBHistoryRecord | undefined> {
+    await this.ensureInitialized();
+    if (!ownerId.trim() || !id.trim()) return undefined;
+    const rows = await this.readHistoryRows('SELECT * FROM history_records WHERE owner_id = ? AND id = ?', [ownerId, id]);
+    return rows[0];
+  }
+
+  private async readHistoryRows(sql: string, params: any[]): Promise<DBHistoryRecord[]> {
+    if (this.engine === 'better-sqlite3' && this.nativeDb) {
+      return this.nativeDb.prepare(sql).all(...params).map((row: any) => this.mapRowToRecord(row));
+    }
+    if (this.wasmDb) {
+      const statement = this.wasmDb.prepare(sql);
+      const records: DBHistoryRecord[] = [];
+      try {
+        statement.bind(params);
+        while (statement.step()) records.push(this.mapRowToRecord(statement.getAsObject()));
+      } finally { statement.free(); }
+      return records;
+    }
+    return [];
+  }
+
   public async upsertRecord(record: DBHistoryRecord): Promise<DBHistoryRecord> {
     await this.ensureInitialized();
     return this.writeRecord(record);
   }
 
+  public async upsertOwnedVideoHistory(ownerId: string, record: DBHistoryRecord): Promise<DBHistoryRecord | undefined> {
+    await this.ensureInitialized();
+    if (!ownerId.trim()) return undefined;
+    const fields = [
+      record.platform, record.sourceUrl, record.title, record.createdAt, record.durationSec,
+      record.userCameraWork, record.originalTranscript, record.visualSummary, record.rawGeneratedScript,
+      JSON.stringify(record.parsedStructure || {}), JSON.stringify(record.refinementHistory || []),
+      JSON.stringify(record.conversationMessages || []), record.sourceContent ? JSON.stringify(record.sourceContent) : null,
+    ];
+    const sql = `
+      INSERT INTO history_records (
+        id, owner_id, platform, source_url, title, created_at, duration_sec, user_camera_work,
+        original_transcript, visual_summary, raw_generated_script, parsed_structure_json,
+        refinement_history_json, conversation_messages_json, source_content_json
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        platform=excluded.platform, source_url=excluded.source_url, title=excluded.title,
+        created_at=excluded.created_at, duration_sec=excluded.duration_sec,
+        user_camera_work=excluded.user_camera_work, original_transcript=excluded.original_transcript,
+        visual_summary=excluded.visual_summary, raw_generated_script=excluded.raw_generated_script,
+        parsed_structure_json=excluded.parsed_structure_json, refinement_history_json=excluded.refinement_history_json,
+        conversation_messages_json=excluded.conversation_messages_json, source_content_json=excluded.source_content_json
+      WHERE history_records.owner_id = excluded.owner_id
+    `;
+    const params = [record.id, ownerId, ...fields];
+    if (this.engine === 'better-sqlite3' && this.nativeDb) {
+      const result = this.nativeDb.prepare(sql).run(...params);
+      if (!result.changes) return undefined;
+    } else if (this.wasmDb) {
+      this.wasmDb.run(sql, params);
+      this.flushWasmToDisk();
+      if (!(await this.getOwnedVideoHistory(ownerId, record.id))) return undefined;
+    } else return undefined;
+    return record;
+  }
+
   private writeRecord(record: DBHistoryRecord): DBHistoryRecord {
 
     const sql = `
-      INSERT OR REPLACE INTO history_records (
+      INSERT INTO history_records (
         id,
         platform,
         source_url,
@@ -562,6 +649,13 @@ export class LocalSQLiteManager {
         conversation_messages_json,
         source_content_json
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        platform=excluded.platform, source_url=excluded.source_url, title=excluded.title,
+        created_at=excluded.created_at, duration_sec=excluded.duration_sec, user_camera_work=excluded.user_camera_work,
+        original_transcript=excluded.original_transcript, visual_summary=excluded.visual_summary,
+        raw_generated_script=excluded.raw_generated_script, parsed_structure_json=excluded.parsed_structure_json,
+        refinement_history_json=excluded.refinement_history_json, conversation_messages_json=excluded.conversation_messages_json,
+        source_content_json=excluded.source_content_json
     `;
 
     const params = [
@@ -603,6 +697,20 @@ export class LocalSQLiteManager {
       this.wasmDb.run(sql, [id]);
       this.flushWasmToDisk();
       return true;
+    }
+    return false;
+  }
+
+  public async deleteOwnedVideoHistory(ownerId: string, id: string): Promise<boolean> {
+    await this.ensureInitialized();
+    if (!ownerId.trim() || !id.trim()) return false;
+    const sql = 'DELETE FROM history_records WHERE owner_id = ? AND id = ?';
+    if (this.nativeDb) return this.nativeDb.prepare(sql).run(ownerId, id).changes > 0;
+    if (this.wasmDb) {
+      const existed = (await this.getOwnedVideoHistory(ownerId, id)) !== undefined;
+      this.wasmDb.run(sql, [ownerId, id]);
+      this.flushWasmToDisk();
+      return existed;
     }
     return false;
   }
@@ -825,9 +933,10 @@ export class LocalSQLiteManager {
     }
   }
 
-  public async getDatabaseInfo(): Promise<DatabaseStatusInfo> {
+  public async getDatabaseInfo(ownerId?: string): Promise<DatabaseStatusInfo> {
     await this.ensureInitialized();
-    const totalCount = await this.getTableCount('history_records') + await this.getTableCount('image_text_records');
+    const historyCount = ownerId ? (await this.listOwnedVideoHistory(ownerId)).length : await this.getTableCount('history_records');
+    const totalCount = historyCount + await this.getTableCount('image_text_records');
     const knowledgeDocCount = await this.getTableCount('knowledge_documents');
     let dbSizeBytes = 0;
     try {

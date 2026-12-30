@@ -5,7 +5,9 @@ import type { HotspotSource, TrendingPlatform } from '../../electron/services/tr
 export type VideoPlatform = 'douyin' | 'xiaohongshu';
 export type ContentPlatform = VideoPlatform | TrendingPlatform;
 
-export type ActiveNavTab = 'workbench' | 'image-text' | 'trending' | 'history' | 'settings' | 'accounts';
+export type ActiveNavTab = 'workbench' | 'image-text' | 'trending' | 'history' | 'reference-video' | 'settings' | 'accounts';
+
+export * from './referenceVideo';
 
 export * from './trending';
 
@@ -148,3 +150,4 @@ export interface AuthResult {
   users?: AuthUser[];
   error?: string;
 }
+

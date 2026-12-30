@@ -2,11 +2,19 @@ import type { ProviderModule, ProviderSettingsInput, ProviderTestResult } from '
 import { testLLMConnection } from './llmService';
 import { parseShortVideoLink } from './videoParser';
 import { requestProviderImage } from './imageGenerationService';
+import {REFERENCE_ROLES,prepareReference,referenceKey} from './referenceProviderConfig';
 import { imageMime } from './imageTextAssets';
 
 export async function testProviderConnection(module: ProviderModule, config: ProviderSettingsInput,
   rawInput: string | undefined, signal: AbortSignal): Promise<ProviderTestResult> {
   signal.throwIfAborted();
+  if (module === 'reference') {
+    if(!config.reference)throw new Error('请先填写本人出镜配置。');
+    const reference=prepareReference(config.reference,config.reference,config);
+    const missing=REFERENCE_ROLES.filter(role => !reference[role].endpoint || !referenceKey(role,reference,config));
+    if(missing.length)return {success:false,error:'未配置完整：'+missing.join('、')};
+    return {success:true,message:'地址、协议与密钥引用检查通过；未访问模型、未上传素材、不计费，尚未验证远端连通性或模型效果。'};
+  }
   if (module === 'llm') {
     if (!config.llmApiKey || !config.llmBaseUrl || !config.llmModel) throw new Error('请完整填写文本模型地址、模型和密钥。');
     const result = await testLLMConnection({ apiKey: config.llmApiKey, baseURL: config.llmBaseUrl, model: config.llmModel }, undefined, signal);

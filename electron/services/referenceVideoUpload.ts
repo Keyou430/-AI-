@@ -1,8 +1,154 @@
 import { randomUUID } from 'node:crypto';
+import { AuthError } from './authError';
 
 const MAX_BYTES = 200 * 1024 * 1024;
 const OSS_HOST = /^dashscope-[a-z0-9-]+\.oss-(?:accelerate|cn-[a-z0-9-]+)\.aliyuncs\.com$/i;
-function invalid(message: string): never { throw Object.assign(new Error(message),{code:'REFERENCE_VIDEO_UPLOAD_FAILED'}); }
+function invalid(message: string): never { throw new AuthError('REFERENCE_VIDEO_UPLOAD_FAILED', message); }
+
+const S2V_MEDIA = {
+  image: {
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/webp': 'webp',
+  },
+  audio: {
+    'audio/wav': 'wav',
+    'audio/mpeg': 'mp3',
+  },
+} as const;
+const S2V_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+const S2V_AUDIO_MAX_BYTES = 15 * 1024 * 1024;
+
+type InlineS2VAsset = { mime: keyof typeof S2V_MEDIA.image | keyof typeof S2V_MEDIA.audio; bytes: Buffer };
+
+function s2vInvalid(message: string): never {
+  throw new AuthError('INVALID_ASSET', message);
+}
+
+function s2vUploadFailed(message: string): never {
+  throw new AuthError('REFERENCE_MEDIA_UPLOAD_FAILED', message);
+}
+
+function parseInlineS2VAsset(value: string, kind: 'image' | 'audio'): InlineS2VAsset | undefined {
+  if (!value.startsWith('data:')) return undefined;
+  const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]*={0,2})$/.exec(value);
+  const mime = match?.[1]?.toLowerCase();
+  const encoded = match?.[2] ?? '';
+  const allowed = S2V_MEDIA[kind] as Record<string, string>;
+  if (!match || !mime || !Object.prototype.hasOwnProperty.call(allowed, mime) || !encoded || encoded.length % 4 !== 0) s2vInvalid('S2V 素材格式或 Base64 编码无效。');
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!bytes.length || bytes.toString('base64') !== encoded) s2vInvalid('S2V 素材格式或 Base64 编码无效。');
+  const maxBytes = kind === 'image' ? S2V_IMAGE_MAX_BYTES : S2V_AUDIO_MAX_BYTES;
+  if (bytes.length > maxBytes) s2vInvalid('S2V 素材超过允许大小。');
+  return { mime: mime as InlineS2VAsset['mime'], bytes };
+}
+
+function validateS2VUrl(value: string): void {
+  let url: URL;
+  try { url = new URL(value); } catch { s2vInvalid('S2V 素材地址无效。'); }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password || url.hash || !url.hostname) {
+    s2vInvalid('S2V 素材地址必须是无认证信息的 HTTP/HTTPS 地址。');
+  }
+}
+
+function validateS2VValue(value: unknown, kind: 'image' | 'audio'): void {
+  if (typeof value !== 'string' || !value) s2vInvalid('S2V 素材地址不能为空。');
+  if (parseInlineS2VAsset(value, kind)) return;
+  if (value.startsWith('data:') || value.startsWith('oss:')) s2vInvalid('S2V 素材地址不受信任。');
+  validateS2VUrl(value);
+}
+
+type OssUploadPolicy = { host: URL; values: Record<string, string>; directory: string };
+type OssAsset = { bytes: Buffer; mime: string; extension: string; filename: string };
+type OssErrorFactory = (message: string) => never;
+
+function validateOssUploadPolicy(response: Record<string, unknown>, fail: OssErrorFactory, messages: {
+  invalidPolicy: string;
+  invalidHost: string;
+  missingFields: string;
+  unsafeOptions: string;
+}): OssUploadPolicy {
+  const policy = response.data as Record<string, unknown> | undefined;
+  if (!policy || typeof policy !== 'object') fail(messages.invalidPolicy);
+  let host: URL;
+  try { host = new URL(String(policy.upload_host)); } catch { fail(messages.invalidHost); }
+  if (host.protocol !== 'https:' || host.username || host.password || host.port || host.search || host.hash || host.pathname !== '/' || !OSS_HOST.test(host.hostname)) {
+    fail(messages.invalidHost);
+  }
+  for (const field of ['upload_dir', 'oss_access_key_id', 'policy', 'signature']) {
+    if (typeof policy[field] !== 'string' || !policy[field] || (policy[field] as string).length > 20000) fail(messages.missingFields);
+  }
+  const directory = String(policy.upload_dir).replace(/\/$/, '');
+  if (!/^[a-zA-Z0-9/_-]+$/.test(directory) || directory.startsWith('/') || policy.x_oss_object_acl !== 'private' || String(policy.x_oss_forbid_overwrite) !== 'true') {
+    fail(messages.unsafeOptions);
+  }
+  return { host, directory, values: { accessKeyId: String(policy.oss_access_key_id), policy: String(policy.policy), signature: String(policy.signature) } };
+}
+
+async function uploadPrivateOssAsset(asset: OssAsset, policy: OssUploadPolicy, fetchImpl: typeof fetch, onFetchError?: OssErrorFactory, onHttpError?: (status: number) => never): Promise<string> {
+  const key = policy.directory + '/' + randomUUID() + '.' + asset.extension;
+  const form = new FormData();
+  form.append('OSSAccessKeyId', policy.values.accessKeyId);
+  form.append('policy', policy.values.policy);
+  form.append('Signature', policy.values.signature);
+  form.append('key', key);
+  form.append('x-oss-object-acl', 'private');
+  form.append('x-oss-forbid-overwrite', 'true');
+  form.append('success_action_status', '200');
+  form.append('file', new Blob([new Uint8Array(asset.bytes)], { type: asset.mime }), asset.filename);
+  let result: Response;
+  try { result = await fetchImpl(policy.host, { method: 'POST', redirect: 'error', body: form }); }
+  catch (error) { if (onFetchError) onFetchError('S2V 素材临时上传失败。'); throw error; }
+  await result.body?.cancel();
+  if (!result.ok) {
+    if (onHttpError) onHttpError(result.status);
+    throw Error('OSS upload failed with HTTP ' + result.status);
+  }
+  return 'oss://' + key;
+}
+
+function s2vOssPolicy(response: Record<string, unknown>): OssUploadPolicy {
+  return validateOssUploadPolicy(response, s2vUploadFailed, {
+    invalidPolicy: 'S2V 临时上传策略无效。',
+    invalidHost: 'S2V 临时上传地址不在供应商允许范围内。',
+    missingFields: 'S2V 临时上传策略缺少必要字段。',
+    unsafeOptions: 'S2V 临时上传策略未启用私有且禁止覆盖的安全配置。',
+  });
+}
+
+async function uploadInlineS2VAsset(asset: InlineS2VAsset, policy: OssUploadPolicy, fetchImpl: typeof fetch): Promise<string> {
+  const extension = S2V_MEDIA.image[asset.mime as keyof typeof S2V_MEDIA.image] ?? S2V_MEDIA.audio[asset.mime as keyof typeof S2V_MEDIA.audio];
+  return uploadPrivateOssAsset({ bytes: asset.bytes, mime: asset.mime, extension, filename: 'reference.' + extension }, policy, fetchImpl, s2vUploadFailed, () => s2vUploadFailed('S2V 素材临时上传失败。'));
+}
+
+export function validateReferenceS2VInputs(input: { imageUrl: string; audioUrl: string }): void {
+  if (!input || typeof input !== 'object') s2vInvalid('S2V 输入无效。');
+  validateS2VValue(input.imageUrl, 'image');
+  validateS2VValue(input.audioUrl, 'audio');
+}
+
+export async function uploadReferenceS2VInputs(
+  input: { imageUrl: string; audioUrl: string },
+  getPolicy: () => Promise<Record<string, unknown>>,
+  fetchImpl: typeof fetch,
+): Promise<{ imageUrl: string; audioUrl: string; ossResourceResolve: boolean }> {
+  validateReferenceS2VInputs(input);
+  const image = parseInlineS2VAsset(input.imageUrl, 'image');
+  const audio = parseInlineS2VAsset(input.audioUrl, 'audio');
+  if (!image && !audio) return { imageUrl: input.imageUrl, audioUrl: input.audioUrl, ossResourceResolve: false };
+
+  let policyResponse: Record<string, unknown>;
+  try {
+    policyResponse = await getPolicy();
+  } catch {
+    s2vUploadFailed('S2V 临时上传策略获取失败。');
+  }
+  const policy = s2vOssPolicy(policyResponse);
+  // 两项必须按固定顺序串行上传，任一项失败都不会继续提交第二项或生成请求。
+  const imageUrl = image ? await uploadInlineS2VAsset(image, policy, fetchImpl) : input.imageUrl;
+  const audioUrl = audio ? await uploadInlineS2VAsset(audio, policy, fetchImpl) : input.audioUrl;
+  return { imageUrl, audioUrl, ossResourceResolve: true };
+}
 
 export function validateReferenceVideoDataUrls(value: unknown): string[] {
   if (value === undefined) return [];
@@ -24,24 +170,23 @@ export async function uploadReferenceVideos(
 ): Promise<string[]> {
   const items = validateReferenceVideoDataUrls(value); if (!items.length) return [];
   const response = await getPolicy();
-  const p = response.data as Record<string,unknown> | undefined;
-  if (!p || typeof p !== 'object')invalid('供应商未返回有效临时上传策略。');
-  let host: URL; try {host=new URL(String(p.upload_host));} catch {invalid('临时上传地址无效。');}
-  if (host.protocol !== 'https:' || host.username || host.password || host.port || host.search || host.hash || host.pathname !== '/' || !OSS_HOST.test(host.hostname))invalid('临时上传地址不在供应商允许范围内。');
-  for(const field of ['upload_dir','oss_access_key_id','policy','signature'])if(typeof p[field] !== 'string' || !p[field] || (p[field] as string).length > 20000)invalid('临时上传策略缺少必要字段。');
-  const directory = String(p.upload_dir).replace(/\/$/,'');
-  if (!/^[a-zA-Z0-9/_-]+$/.test(directory) || directory.startsWith('/') || p.x_oss_object_acl !== 'private' || String(p.x_oss_forbid_overwrite) !== 'true')invalid('临时上传策略必须使用私有且禁止覆盖的目录。');
+  const policy = validateOssUploadPolicy(response, invalid, {
+    invalidPolicy: '供应商未返回有效临时上传策略。',
+    invalidHost: '临时上传地址不在供应商允许范围内。',
+    missingFields: '临时上传策略缺少必要字段。',
+    unsafeOptions: '临时上传策略必须使用私有且禁止覆盖的目录。',
+  });
   const locations: string[] = [];
   for (const item of items) {
-    const key = directory+'/'+randomUUID()+'.mp4', form = new FormData();
-    form.append('OSSAccessKeyId',String(p.oss_access_key_id));form.append('policy',String(p.policy));form.append('Signature',String(p.signature));form.append('key',key);form.append('x-oss-object-acl','private');form.append('x-oss-forbid-overwrite','true');form.append('success_action_status','200');
-    const bytes = Buffer.from(item.slice(item.indexOf(',')+1),'base64');
-    form.append('file',new Blob([new Uint8Array(bytes)],{type:'video/mp4'}),'reference.mp4');
-    // 此请求绝不携带模型 Bearer Key；签名策略仅用于供应商指定的 OSS 表单。
-    const result = await fetchImpl(host,{method:'POST',redirect:'error',body:form});
-    await result.body?.cancel();
-    if(!result.ok)invalid('参考视频临时上传失败（HTTP '+result.status+'），未提交视频生成；请检查网络或配额。');
-    locations.push('oss://'+key);
+    const bytes = Buffer.from(item.slice(item.indexOf(',') + 1), 'base64');
+    // Do not simulate a Bearer key; signed fields are accepted only in the supplier OSS form.
+    locations.push(await uploadPrivateOssAsset(
+      { bytes, mime: 'video/mp4', extension: 'mp4', filename: 'reference.mp4' },
+      policy,
+      fetchImpl,
+      undefined,
+      status => invalid('参考视频临时上传失败（HTTP '+status+'），未提交视频生成；请检查网络或配额。'),
+    ));
   }
   return locations;
 }

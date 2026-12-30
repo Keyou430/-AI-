@@ -11,6 +11,7 @@ import { TrendingView } from './views/TrendingView';
 import { ContentTypeFallback } from './components/imageText/ContentTypeFallback';
 import { HistoryView } from './views/HistoryView';
 import { SettingsView } from './views/SettingsView';
+import { ReferenceVideoView } from './views/ReferenceVideoView';
 import { useAppStore } from './store/useAppStore';
 
 export const App: React.FC = () => <ToastProvider><AppContent /></ToastProvider>;
@@ -49,6 +50,7 @@ const AuthenticatedApp: React.FC = () => {
         {activeNav === 'image-text' && <ImageTextView />}
         {activeNav === 'trending' && <TrendingView />}
         {activeNav === 'history' && <HistoryView />}
+        {activeNav === 'reference-video' && <ReferenceVideoView />}
         {activeNav === 'settings' && <SettingsView />}
         {activeNav === 'accounts' && user?.role === 'admin' && <AccountsView />}
         <ContentTypeFallback />
@@ -58,3 +60,4 @@ const AuthenticatedApp: React.FC = () => {
 };
 
 export default App;
+

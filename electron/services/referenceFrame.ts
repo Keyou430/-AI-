@@ -6,6 +6,7 @@ export type ReferenceFrameRequest = {
   apiKey: string;
   baseUrl: string;
   model?: string;
+  aspectRatio?: '9:16' | '16:9';
 };
 
 type FetchLike = typeof fetch;
@@ -14,7 +15,7 @@ type AssetKind = 'image' | 'audio' | 'video';
 
 const DEFAULT_MODEL = 'qwen-image-2.0-pro';
 const GENERATION_PATH = '/api/v1/services/aigc/multimodal-generation/generation';
-const MAX_IMAGES = 10;
+export const MAX_REFERENCE_FRAME_IMAGES = 3;
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_REQUEST_BYTES = 50 * 1024 * 1024;
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -110,14 +111,16 @@ function jsonContentImage(value: unknown): string {
 }
 
 export async function generateReferenceFrame(request: ReferenceFrameRequest, options: RequestOptions = {}): Promise<string> {
-  if (!request || !Array.isArray(request.imageDataUrls) || request.imageDataUrls.length < 1 || request.imageDataUrls.length > MAX_IMAGES) throw new Error('imageDataUrls count is invalid');
+  if (!request || !Array.isArray(request.imageDataUrls) || request.imageDataUrls.length < 1 || request.imageDataUrls.length > MAX_REFERENCE_FRAME_IMAGES) throw new Error('imageDataUrls count is invalid');
   const prompt = requireText(request.prompt, 'prompt', 4_000);
   const apiKey = requireText(request.apiKey, 'apiKey', 4_096);
   const model = request.model === undefined ? DEFAULT_MODEL : requireText(request.model, 'model', 200);
   const images = request.imageDataUrls.map((value) => dataUrlBytes(value, MAX_IMAGE_BYTES));
   if (images.some((item) => !IMAGE_TYPES.has(item.mime))) throw new Error('imageDataUrls contains an unsupported image type');
+  if(request.aspectRatio!==undefined && request.aspectRatio!=='9:16' && request.aspectRatio!=='16:9')throw new Error('aspectRatio is invalid');
   const body = {
     model,
+    ...(request.aspectRatio ? {parameters:{size:request.aspectRatio==='9:16'?'720*1280':'1280*720'}} : {}),
     input: { messages: [{ role: 'user', content: [...request.imageDataUrls.map((image) => ({ image })), { text: prompt }] }] },
   };
   if (Buffer.byteLength(JSON.stringify(body), 'utf8') > MAX_REQUEST_BYTES) throw new Error('request exceeds the size limit');

@@ -1,13 +1,17 @@
 {
-  "name": "video-remix-ai-assistant",
-  "version": "2.1.2",
-  "description": "面向企业新媒体团队的视频脚本二创桌面助手",
+  "name": "video-remix-ai-assistant-v3",
+  "version": "3.1.8",
+  "description": "面向企业新媒体团队的视频二创与本人出镜工作台",
   "main": "dist-electron/main.js",
   "scripts": {
     "dev": "vite",
-    "dev:electron": "concurrently -k \"vite\" \"wait-on tcp:5173 && tsc -p tsconfig.node.json && cross-env NODE_ENV=development electron .\"",
+    "dev:electron": "concurrently -k \"vite\" \"wait-on tcp:5183 && tsc -p tsconfig.node.json && cross-env NODE_ENV=development electron .\"",
     "build": "tsc && tsc -p tsconfig.node.json && vite build",
     "preview": "vite preview",
+    "build:web-live": "tsc --noEmit -p web-live/tsconfig.json && vite build --config web-live/vite.config.ts",
+    "live:web": "npm run build:web-live && node --import tsx web-live/gateway.ts",
+    "build:web-demo": "tsc -p web-preview/tsconfig.json --noEmit && vite build --config web-preview/vite.config.ts",
+    "demo:web": "npm run build:web-demo && vite preview --config web-preview/vite.config.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.server.json --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "smoke:desktop": "electron scripts/desktopSmoke.cjs",
@@ -69,8 +73,8 @@
     "url": "https://github.com/Keyou430/-AI-.git"
   },
   "build": {
-    "appId": "com.keyou430.video-remix-ai-assistant",
-    "productName": "视频二创AI助手",
+    "appId": "com.keyou430.video-remix-ai-assistant.v3",
+    "productName": "视频二创AI助手 3.0",
     "directories": {
       "output": "release"
     },
@@ -87,8 +91,8 @@
     "npmRebuild": false,
     "win": {
       "target": "nsis",
-      "executableName": "video-remix-ai-assistant",
-      "signAndEditExecutable": false
+      "executableName": "video-remix-ai-assistant-v3",
+      "signExecutable": false
     },
     "nsis": {
       "oneClick": false,

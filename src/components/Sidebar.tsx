@@ -7,6 +7,7 @@ import {
   Flame,
   Images,
   History,
+  UserRoundSearch,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -54,6 +55,7 @@ export function Sidebar() {
     { id: 'image-text' as const, label: '小红书图文', icon: Images },
     { id: 'trending' as const, label: '行业热点', icon: Flame },
     { id: 'history' as const, label: '历史记录', icon: History },
+    { id: 'reference-video' as const, label: '本人出镜', icon: UserRoundSearch },
     { id: 'settings' as const, label: '设置', icon: Settings },
     ...(user?.role === 'admin'
       ? [{ id: 'accounts' as const, label: '账号管理', icon: Users }]
@@ -232,3 +234,4 @@ export function Sidebar() {
     </Tooltip.Provider>
   );
 }
+

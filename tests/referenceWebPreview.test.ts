@@ -1,0 +1,15 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { initial, reduce, ready, history, type State } from '../web-preview/model';
+const granted=()=>reduce(reduce(initial(),{type:'consent',kind:'likeness',granted:true}),{type:'consent',kind:'voice',granted:true});
+const project=()=>reduce(granted(),{type:'create',script:'studio',version:''});
+const confirm=(s:State,id:string)=>reduce(reduce(s,{type:'heard',shot:id}),{type:'confirm',shot:id});
+test('未获双同意或版本不匹配时不创建项目',()=>{const a=initial();assert.deepEqual(a.consent,{likeness:false,voice:false});assert.equal(reduce(reduce(a,{type:'consent',kind:'voice',granted:true}),{type:'create',script:'studio',version:''}).shots.length,0);assert.equal(reduce(granted(),{type:'create',script:'studio',version:'missing'}).shots.length,0)});
+test('所选版本决定两镜台词，导演备注不在其中',()=>{const v=reduce(granted(),{type:'create',script:'studio',version:'draft'});assert.deepEqual(v.shots.map(x=>x.line),history[0].versions[1].shots.map(x=>x.line));assert.notEqual(v.shots[0].line,project().shots[0].line);assert.equal(v.shots.length,2)});
+test('试听和首镜确认不可跳过',()=>{const s=project();assert.equal(reduce(s,{type:'confirm',shot:'sun'}).shots[0].confirmed,false);assert.equal(confirm(s,'books').shots[1].confirmed,false);assert.ok(ready(confirm(confirm(s,'sun'),'books')))});
+test('换景不换音轨，仅撤销该镜确认',()=>{const s=confirm(confirm(project(),'sun'),'books');const n=reduce(s,{type:'scene',shot:'sun',scene:'shelf'});assert.equal(n.shots[0].audio,s.shots[0].audio);assert.equal(n.shots[0].heard,true);assert.equal(n.shots[0].confirmed,false);assert.equal(n.shots[1].confirmed,true);assert.equal(ready(n),false)});
+test('撤回后不可连播，刷新初始无项目',()=>{const s=confirm(confirm(project(),'sun'),'books');for(const kind of ['voice','likeness'] as const){const revoked=reduce(s,{type:'consent',kind,granted:false});assert.equal(ready(revoked),false);assert.equal(reduce(revoked,{type:'confirm',shot:'sun'}).shots[0].confirmed,false)}assert.equal(initial().shots.length,0)});
+test('不能跨组指定主图，导入须同意且受数量限制',()=>{const s=granted(),items=Array.from({length:7},(_,i)=>({id:'test'+i,name:'图',src:'blob:test'}));assert.equal(reduce(s,{type:'add',group:'window',items}),s);const a=initial();assert.equal(reduce(a,{type:'add',group:'window',items:items.slice(0,1)}),a);assert.equal(reduce(s,{type:'primary',group:'window',id:'front'}),s);const t=reduce(s,{type:'add',group:'window',items:items.slice(0,2)});assert.equal(t.images.window.length,4);assert.equal(t.images.shelf.length,2)});
+test('示例音轨与图例均存在，入口禁止外连',()=>{for(const script of history)for(const version of script.versions)for(const shot of version.shots){const wav=fs.readFileSync(path.join('web-preview','public','audio',shot.id+'.wav'));assert.equal(wav.toString('ascii',0,4),'RIFF');assert.equal(wav.toString('ascii',8,12),'WAVE');assert.ok(wav.length>10000)}for(const imgs of Object.values(initial().images))for(const img of imgs)assert.ok(fs.existsSync(path.join('web-preview/public',img.src)));assert.ok(fs.readFileSync('web-preview/index.html','utf8').includes("connect-src 'none'"))});

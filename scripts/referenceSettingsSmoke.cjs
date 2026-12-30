@@ -123,6 +123,12 @@ async function runBrowserChecks() {
   assert.equal(overview.referenceSelects, 6);
   assert.equal(overview.referenceInputs, 9);
 
+  const prefills = await window.webContents.executeJavaScript("(async () => {\n    const section = role => document.querySelector('[aria-labelledby=reference-' + role + '-title]');\n    const value = role => section(role).querySelector('input[type=url]').value;\n    const before = ['voice', 'frame', 'video'].map(value);\n    for (const role of ['voice', 'frame']) {\n      Array.from(section(role).querySelectorAll('button')).find(button => button.textContent.trim() === '恢复默认').click();\n      await new Promise(resolve => setTimeout(resolve, 0));\n    }\n    return { before, after: ['voice', 'frame'].map(value), video: { endpoint: value('video'), model: section('video').querySelector('input').value, protocol: section('video').querySelector('select').value } };\n  })()");
+  assert.deepEqual(prefills.before, Array(3).fill('https://reference.example.com/v1'), '已有地址必须原样保留');
+  assert.deepEqual(prefills.after, Array(2).fill(''), '恢复默认后地址应为空，不能自动填入百炼域名');
+  assert.deepEqual(prefills.video, { endpoint: 'https://reference.example.com/v1', model: 'initial-video-model', protocol: 'dashscope-wan-s2v' }, '前两项恢复默认不得修改视频配置');
+
+
   await window.webContents.executeJavaScript(`(async () => {
     const data = {
       voice: { protocol: 'dashscope-cosyvoice', source: 'own', endpoint: 'https://reference.example.com/v1', model: 'voice-any-compatible-id' },
@@ -187,7 +193,7 @@ async function runBrowserChecks() {
   await window.webContents.executeJavaScript("document.querySelector('[data-provider-module=reference]').scrollIntoView()");
   await new Promise(resolve => setTimeout(resolve, 250));
   fs.writeFileSync(path.join(evidenceRoot, 'reference-settings-mobile.png'), (await window.webContents.capturePage()).toPNG());
-  return { overview, saved: { llmModel: saved.llmModel, reference: saved.reference }, ipcCalls: ipcCalls.map(call => call.name), externalRequests: requests.length };
+  return { overview, prefills, saved: { llmModel: saved.llmModel, reference: saved.reference }, ipcCalls: ipcCalls.map(call => call.name), externalRequests: requests.length };
 }
 
 async function main() {

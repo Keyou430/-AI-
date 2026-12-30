@@ -1,0 +1,72 @@
+import { useState } from 'react';
+import { ReferenceVoiceImport } from './ReferenceVoiceImport';
+import { AudioLines, Mic, Square, Trash2 } from 'lucide-react';
+import { Button } from '../ui/Button';
+import { reportReferenceMediaFailure } from '../../services/referenceDiagnostics';
+import { notifyError } from '../ui/Toast';
+import type { ReferenceVideoAsset, ReferenceVideoVoice } from '../../types/referenceVideo';
+
+export interface ReferenceVoicePreview { text: string; previewUrl: string }
+interface ReferenceVoicePanelProps {
+  nativeAudio?: boolean; busy: boolean; recording: boolean; recordingMs: number; enrolled: boolean; canUseVoice: boolean;
+  recordingAsset?: ReferenceVideoAsset; voicePreview?: ReferenceVoicePreview; voice?: ReferenceVideoVoice; onRefreshVoice?: () => void; onRecoverVoice?: () => void;
+  onRecord: () => void; onEnroll: () => void; onPreview: (text: string) => void;
+  voiceSource?: ReferenceVideoAsset; voiceSources?: ReferenceVideoAsset[]; recordingAssets?: ReferenceVideoAsset[]; onImportVoice?: () => void; onExtractVoice?: (asset: ReferenceVideoAsset, startMs: number, endMs: number) => void; onRemoveSource?: (asset: ReferenceVideoAsset) => void;
+}
+
+const RECORDING_SCRIPT = '大家好，今天我想和你分享一些实用的经验。选择适合自己的方法，认真做好每一个细节，复杂的事情也能变得简单。接下来，我们一起看看具体应该怎么做。';
+const AUDITION_SCRIPT = '周末的阳光洒进窗边，我准备了一份新的分享。接下来，请跟随我的声音，看看今天有哪些值得关注的内容。';
+
+export function ReferenceVoicePanel(props: ReferenceVoicePanelProps) {
+  const [mode, setMode] = useState<'guided' | 'free'>('guided');
+  const [reviewedId, setReviewedId] = useState('');
+  const [auditionText, setAuditionText] = useState(AUDITION_SCRIPT);
+  const blocked = props.busy || props.recording;
+  const ready = props.voice ? props.voice.status === 'ready' : props.enrolled;
+  // 回听状态绑定具体录样；新录音不能继承上一段的回听标记。
+  const reviewed = Boolean(props.recordingAsset && reviewedId === props.recordingAsset.id);
+  // 编辑试听文字后隐藏旧音频，避免拿旧句子的声音误判新句子效果。
+  const preview = ready && props.voicePreview?.text === auditionText.trim() ? props.voicePreview : undefined;
+
+  return <section className='rounded-lg border bg-card p-4 md:p-5' aria-labelledby='reference-voice-title'>
+    <h2 id='reference-voice-title' className='font-semibold'>本人音色</h2>
+    {props.nativeAudio && <p className='mt-2 text-sm'>整片原生口播直接使用本地WAV参考声音，无需登记TTS音色、无需生成试听。请准备2～45秒清晰录样；上传文件可移除后重新上传。</p>}
+    <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>建议自然朗读约 10～20 秒，保持环境安静、只录本人声音。最长 60 秒是当前软件的录制上限，具体录样格式与内容以所选模型要求为准。</p>
+    <div role='group' aria-label='录样方式' className='mt-3 flex flex-wrap gap-2'>
+      {([['guided', '跟读参考文案'], ['free', '自由录制']] as const).map(([value, label]) => <button key={value} type='button' disabled={blocked} aria-pressed={mode === value} onClick={() => setMode(value)} className='rounded-md border px-3 py-2 text-sm aria-pressed:bg-foreground aria-pressed:text-card disabled:opacity-45'>{label}</button>)}
+    </div>
+    {mode === 'guided' ? <div className='mt-3 rounded-md border bg-muted/40 p-3' data-recording-guide>
+      <p className='text-xs font-medium text-muted-foreground'>参考朗读文案（不要求逐字匹配）</p>
+      <p className='mt-2 text-sm leading-relaxed'>{RECORDING_SCRIPT}</p>
+    </div> : <p role='status' className='mt-3 rounded-md border border-dashed p-3 text-sm leading-relaxed'>可以自由说一段连贯、自然的话，不必照着固定文字读；不要加入背景音乐或其他人的声音。</p>}
+    <p className='mt-2 text-xs leading-relaxed text-muted-foreground'>录样用于采集音色，不是授权声明，也不会替换最终视频脚本；不强制转写或核对是否照读。</p>
+    <div className='mt-3 flex flex-wrap items-center gap-3'>
+      <Button size='sm' disabled={props.busy} variant={props.recording ? 'danger' : 'secondary'} onClick={props.onRecord}>{props.recording ? <Square /> : <Mic />}{props.recording ? '停止录音' : props.recordingAsset ? '重新录音' : '麦克风录样'}</Button>
+      <span className='text-xs tabular-nums text-muted-foreground'>{(props.recordingMs / 1000).toFixed(1)} / 60.0 秒</span>
+      {!props.nativeAudio && <Button size='sm' disabled={blocked || props.voice?.status === 'pending' || !props.canUseVoice || !reviewed} onClick={props.onEnroll}><AudioLines />登记音色</Button>}
+      {!props.nativeAudio && ready && <span className='text-xs text-emerald-700'>音色已登记（已就绪）</span>}
+      {!props.nativeAudio && props.voice && props.onRecoverVoice && <Button size='sm' variant='secondary' disabled={blocked} onClick={props.onRecoverVoice}>检查/恢复音色绑定</Button>}
+    </div>
+    {!props.nativeAudio && props.voice && props.voice.status !== 'ready' && <div role='status' className='mt-3 rounded-md border p-3'>
+      <p className='text-sm'>{props.voice.status === 'pending' ? '音色部署中，请稍后刷新状态；请勿重复登记。' : '音色部署失败或不可用，请检查供应商状态后再操作。'}</p>
+      {props.onRefreshVoice && <Button size='sm' variant='secondary' disabled={blocked || !props.canUseVoice} onClick={props.onRefreshVoice} className='mt-2'>刷新音色状态</Button>}
+    </div>}
+    {props.onImportVoice && props.onExtractVoice && props.onRemoveSource && <ReferenceVoiceImport key={props.voiceSource?.id || 'no-source'} source={props.voiceSource} sources={props.voiceSources} disabled={blocked} onImport={props.onImportVoice} onExtract={props.onExtractVoice} onRemove={props.onRemoveSource} />}
+    {props.recordingAsset?.previewUrl && <div className='mt-3'>
+      <audio key={props.recordingAsset.id} aria-label='本人录样回听' controls preload='metadata' src={props.recordingAsset.previewUrl} onError={event => { void reportReferenceMediaFailure('audio', event.currentTarget.error?.code).then(notifyError); }} onPlay={() => setReviewedId(props.recordingAsset?.id || '')} className='w-full' />
+      <p className='mt-2 text-xs text-muted-foreground'>{props.nativeAudio?'确认录样清晰后，在台词与分镜中选择此WAV作为整片参考声音。':reviewed ? '已开始回听本次录样，确认声音清晰后可登记音色。' : '请先回听本次录样，再登记音色。'}</p>
+    </div>}
+    {props.recordingAssets?.length && props.onRemoveSource ? <div className='mt-3 space-y-2 rounded-md border p-3' aria-label='本机录样文件'>
+      <p className='text-sm font-medium'>本机录样文件</p>
+      {props.recordingAssets.map(asset => <div key={asset.id} className='flex min-w-0 items-center justify-between gap-2'><p className='min-w-0 break-all text-xs'>{asset.name}{asset.status === 'failed' ? '（已失效）' : asset.id === props.recordingAsset?.id ? '（当前回听录样）' : ''}</p><Button size='sm' variant='ghost' disabled={blocked} aria-label={'移除录样 ' + asset.name} onClick={() => props.onRemoveSource?.(asset)}><Trash2 />移除录样</Button></div>)}
+      <p className='text-xs text-muted-foreground'>只移除软件内的本机录样，不删除电脑原文件或已登记音色。移除声音源不自动删除已提取录样；{props.nativeAudio?'新录样可在台词与分镜中选择。':'新录样需重新回听后登记。'}</p>
+    </div> : null}
+    {!props.nativeAudio && ready && <div className='mt-4 space-y-2 border-t pt-4'>
+      <label htmlFor='voice-audition-text' className='block text-sm font-medium'>换句试听音色</label>
+      <p className='text-xs leading-relaxed text-muted-foreground'>建议使用录样中没说过的短句。生成试听可能收费，满意后可继续制作；不满意可重新录音并登记。登记操作会保存云端音色，试听不会修改视频脚本。</p>
+      <textarea id='voice-audition-text' maxLength={200} value={auditionText} disabled={blocked} onChange={event => setAuditionText(event.target.value)} className='min-h-24 w-full rounded-md border bg-background p-3 text-sm disabled:opacity-60' />
+      <div className='flex flex-wrap items-center justify-between gap-2'><span className='text-xs text-muted-foreground'>{auditionText.length}/200</span><Button size='sm' disabled={blocked || !props.canUseVoice || !auditionText.trim()} onClick={() => props.onPreview(auditionText.trim())}><AudioLines />生成音色试听</Button></div>
+      {preview && <audio aria-label='复刻音色试听' controls preload='metadata' src={preview.previewUrl} onError={event => { void reportReferenceMediaFailure('audio', event.currentTarget.error?.code).then(notifyError); }} className='w-full' />}
+    </div>}
+  </section>;
+}

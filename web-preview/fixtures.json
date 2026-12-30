@@ -1,0 +1,74 @@
+[
+  {
+    "id": "studio",
+    "title": "工作室的一天",
+    "versions": [
+      {
+        "id": "final",
+        "title": "V2 · 定稿",
+        "shots": [
+          {
+            "id": "sun",
+            "title": "窗边开场",
+            "line": "早上好，今天从窗边的工作台开始。",
+            "scene": "window",
+            "note": "中近景，视线面向镜头。"
+          },
+          {
+            "id": "books",
+            "title": "书架收尾",
+            "line": "换个角度，这里是我收集灵感的地方。",
+            "scene": "shelf",
+            "note": "切到书架，保留同一位讲述者。"
+          }
+        ]
+      },
+      {
+        "id": "draft",
+        "title": "V1 · 初稿",
+        "shots": [
+          {
+            "id": "hello",
+            "title": "进入工作室",
+            "line": "你好，欢迎来到我的工作室。",
+            "scene": "window",
+            "note": "从窗边进入画面。"
+          },
+          {
+            "id": "read",
+            "title": "今天的书单",
+            "line": "这本书，陪我度过了许多安静的下午。",
+            "scene": "shelf",
+            "note": "书架旁停留两秒。"
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "id": "light",
+    "title": "拍摄前的两件小事",
+    "versions": [
+      {
+        "id": "take1",
+        "title": "V1 · 定稿",
+        "shots": [
+          {
+            "id": "face",
+            "title": "迎向窗光",
+            "line": "先把椅子转向窗户，让光落在脸上。",
+            "scene": "window",
+            "note": "测试面部光线。"
+          },
+          {
+            "id": "quiet",
+            "title": "留白",
+            "line": "再整理身后的书架，留出一块干净的背景。",
+            "scene": "shelf",
+            "note": "示意整理背景，不口播备注。"
+          }
+        ]
+      }
+    ]
+  }
+]

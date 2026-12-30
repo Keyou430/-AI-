@@ -1,0 +1,31 @@
+# 独立域名，与 2.1 并列部署；证书路径和域名必须由管理员填写。
+limit_req_zone $binary_remote_addr zone=remix_v3_login:10m rate=5r/m;
+server {
+    listen 443 ssl;
+    server_name remix-v3.example.com;
+    ssl_certificate /etc/video-remix-v3/tls/fullchain.pem;
+    ssl_certificate_key /etc/video-remix-v3/tls/privkey.pem;
+    client_max_body_size 1m;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_read_timeout 180s;
+    location = /v1/login {
+        limit_req zone=remix_v3_login burst=5 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:3083;
+    }
+    location = /api/reference-video {
+        client_max_body_size 32m;
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_pass http://127.0.0.1:3083;
+    }
+    # 链接本身等同于短时读取许可，禁止把它记入访问日志或错误上下文。
+    location ^~ /api/reference-assets/ {
+        access_log off;
+        error_log /dev/null crit;
+        proxy_buffering off;
+        proxy_pass http://127.0.0.1:3083;
+    }
+    location / { proxy_pass http://127.0.0.1:3083; }
+}

@@ -125,7 +125,7 @@ test('正式配置保持现有安全 fuse，强制签名、公证及最小 JIT �
     const plist = readFileSync(config.mac.entitlements, 'utf8');
     assert.equal(config.mac.entitlementsInherit, config.mac.entitlements);
     assert.deepEqual([...plist.matchAll(/<key>([^<]+)<\/key>/g)].map(match => match[1]),
-      ['com.apple.security.cs.allow-jit']);
+      ['com.apple.security.cs.allow-jit', 'com.apple.security.device.audio-input']);
   } finally {
     delete require.cache[file];
     if (before === undefined) delete process.env.CSC_NAME;

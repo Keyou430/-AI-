@@ -1,8 +1,10 @@
+import type {ReferenceSettings, ReferenceSettingsInput} from './referenceProviderTypes';
 import type { VideoParserOptions, VideoParserProvider } from './videoParserConfig';
 
-export type ProviderModule = 'llm' | 'extraction' | 'image';
+export type ProviderModule = 'llm' | 'extraction' | 'image' | 'reference';
 export type ImageProtocol = 'agnes' | 'seedream' | 'glm' | 'sub2api';
 export interface ProviderSettings {
+  reference?: ReferenceSettings;
   llmBaseUrl: string;
   llmModel: string;
   videoParserEndpoint: string;
@@ -19,6 +21,7 @@ export interface ProviderSettings {
   videoKeyConfigured: boolean;
 }
 export interface ProviderSettingsInput {
+  reference?: ReferenceSettingsInput;
   llmBaseUrl: string;
   llmModel: string;
   videoParserEndpoint: string;

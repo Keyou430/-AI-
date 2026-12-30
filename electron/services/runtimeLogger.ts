@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { safeProviderFailure } from './referenceProviderFailure';
 
 export interface RuntimeLogDetails {
   operationId?: string;
@@ -59,6 +60,8 @@ export function summarizeRuntimeError(error: unknown, includeCause = true): Reco
     }).slice(0, 12);
     if (locations.length) summary.locations = locations;
   }
+  const providerFailure=safeProviderFailure(value.providerFailure);
+  if(providerFailure)summary.providerFailure=providerFailure;
   if (includeCause && value.cause && value.cause !== error) summary.cause = summarizeRuntimeError(value.cause, false);
   return summary;
 }
